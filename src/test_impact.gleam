@@ -39,9 +39,10 @@ pub fn main() -> Nil {
   case parse(arguments(), Run(full: False, include: [])) {
     Error(message) -> fail(message)
     Ok(command) ->
-      case project_name() {
-        Error(Nil) -> fail("no project name in gleam.toml")
-        Ok(project) -> execute(project, command)
+      case project_name(), build() {
+        Error(Nil), _ -> fail("no project name in gleam.toml")
+        _, Error(message) -> fail(message)
+        Ok(project), Ok(Nil) -> execute(project, command)
       }
   }
 }
@@ -247,6 +248,9 @@ fn arguments() -> List(String)
 
 @external(erlang, "test_impact_ffi", "project_name")
 fn project_name() -> Result(String, Nil)
+
+@external(erlang, "test_impact_ffi", "build")
+fn build() -> Result(Nil, String)
 
 @external(erlang, "test_impact_ffi", "write_report")
 fn write_report(
