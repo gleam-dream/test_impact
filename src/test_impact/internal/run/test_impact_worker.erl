@@ -1,6 +1,8 @@
 %% Runs inside the child VM the runner starts with the JIT function counters.
-%% Each test runs alone through EUnit, with gleeunit's options, and the
-%% functions it entered are read from the counters afterwards.
+%% The tests run in one EUnit run with gleeunit's options, so they share one
+%% test process as under `gleam test`, and a process one test links to
+%% outlives it. Each test is wrapped in a local setup that resets the
+%% counters before it and reads the functions it entered after it.
 -module(test_impact_worker).
 -export([main/0]).
 -behaviour(eunit_listener).
@@ -17,7 +19,7 @@ main() ->
             io:format("test_impact: could not start the ~s application: ~0p~n", [Project, Why]),
             halt(2)
     end,
-    Results = [run(Id, Modules, Counters) || Id <- Ids],
+    Results = run(Ids, Modules, Counters, []),
     io:nl(),
     ok = file:write_file(Response, term_to_binary(Results, [{compressed, 1}])),
     halt(0).
@@ -29,28 +31,40 @@ load(Ebins) ->
           M <- [list_to_atom(filename:basename(B, ".beam"))],
           code:ensure_loaded(M) =:= {module, M}].
 
-run(Id, Modules, Counters) ->
-    Counters andalso lists:foreach(fun reset/1, Modules),
-    [M, F] = binary:split(Id, <<":">>),
-    Spec = spec(binary_to_atom(M), binary_to_atom(F)),
-    Options = [no_tty, {scale_timeouts, 10}, {report, {?MODULE, [self()]}}],
-    Outcome = try eunit:test(Spec, Options) of
-        ok -> passed;
-        _ -> failed
+%% Runs the tests in one EUnit run. A timeout kills the test process, as it
+%% does under gleeunit, and EUnit then cancels the tests after it; those run
+%% on in a new EUnit run.
+run([], _Modules, _Counters, Acc) -> lists:reverse(Acc);
+run(Ids, Modules, Counters, Acc) ->
+    Indexed = lists:zip(lists:seq(1, length(Ids)), Ids),
+    %% Test numbers restart in each EUnit run; Ref tells the runs apart.
+    To = {self(), make_ref()},
+    Spec = [wrap(K, Id, To, Modules, Counters) || {K, Id} <- Indexed],
+    Options = [no_tty, {scale_timeouts, 10}, {report, {?MODULE, [To, maps:from_list(Indexed)]}}],
+    Crash = try eunit:test(Spec, Options) of
+        _ -> []
     catch Class:Reason ->
-        self() ! {test_impact_failure, io_lib:format("  EUnit crashed: ~0tp:~0tP~n", [Class, Reason, 30])},
-        failed
+        [io_lib:format("  EUnit crashed: ~0tp:~0tP~n", [Class, Reason, 30])]
     end,
-    Entered = case Counters of
-        true -> lists:append([entered(Mod) || Mod <- Modules]);
-        false -> []
+    Started = [{K, Id} || {K, Id} <- Indexed, started(To, K)],
+    Ran = [result(To, K, Id, Modules, Counters, Crash) || {K, Id} <- Started],
+    Rest = [Id || {K, Id} <- Indexed, not lists:keymember(K, 1, Started)],
+    case {Ran, Rest} of
+        %% Nothing ran: EUnit refused the whole run, so every test failed.
+        {[], _} -> lists:reverse(Acc, [{Id, failed, []} || Id <- Rest]);
+        _ -> run(Rest, Modules, Counters, lists:reverse(Ran, Acc))
+    end.
+
+wrap(K, Id, {Parent, Ref}, Modules, Counters) ->
+    [M, F] = binary:split(Id, <<":">>),
+    Setup = fun() ->
+        Counters andalso lists:foreach(fun reset/1, Modules),
+        Parent ! {test_impact_started, Ref, K}
     end,
-    Failures = collect_failures([]),
-    case Outcome of
-        passed -> io:put_chars(".");
-        failed -> io:format("~nFAIL ~s~n~s", [Id, Failures])
+    Cleanup = fun(_) ->
+        Parent ! {test_impact_entered, Ref, K, entered(Modules, Counters)}
     end,
-    {Id, Outcome, Entered}.
+    {setup, local, Setup, Cleanup, spec(binary_to_atom(M), binary_to_atom(F))}.
 
 spec(M, F) ->
     case lists:suffix("_test_", atom_to_list(F)) of
@@ -58,7 +72,25 @@ spec(M, F) ->
         false -> {M, F}
     end.
 
+started({_, Ref}, K) ->
+    receive {test_impact_started, Ref, K} -> true after 0 -> false end.
+
+%% A test the timeout killed never reached its cleanup; nothing ran after it,
+%% so the counters still hold what it entered.
+result({_, Ref}, K, Id, Modules, Counters, Crash) ->
+    Entered = receive {test_impact_entered, Ref, K, E} -> E
+              after 0 -> entered(Modules, Counters)
+              end,
+    Outcome = receive {test_impact_outcome, Ref, K, O} -> O
+              after 0 -> failed
+              end,
+    Crash =/= [] andalso io:format("~nFAIL ~s~n~s", [Id, Crash]),
+    {Id, Outcome, Entered}.
+
 reset(M) -> try code:reset_coverage(M) catch _:_ -> ok end.
+
+entered(_Modules, false) -> [];
+entered(Modules, true) -> lists:append([entered(M) || M <- Modules]).
 
 entered(M) ->
     try code:get_coverage(function, M) of
@@ -70,32 +102,91 @@ entered(M) ->
     catch _:_ -> []
     end.
 
-collect_failures(Acc) ->
-    receive {test_impact_failure, Text} -> collect_failures([Text | Acc])
-    after 0 -> lists:reverse(Acc)
-    end.
-
-%% A minimal EUnit listener: it forwards what failed, and the test's output, to
-%% the worker.
+%% An EUnit listener. Test K is the K-th top-level group: it gathers what
+%% failed inside it and, when the group ends or is cancelled after it began,
+%% prints its result and answers its outcome to the worker. A group cancelled
+%% before it began never ran. A cancelled group's result waits for the next
+%% event, because EUnit gives the reason a generator failed only after it,
+%% on the cancel of the whole run.
 start(Options) -> eunit_listener:start(?MODULE, Options).
 
-init([Parent]) -> Parent.
+-record(st, {to, ids, began = #{}, failures = #{}, held = none}).
 
-handle_begin(_, _, Parent) -> Parent.
+init([To, Ids]) -> #st{to = To, ids = Ids}.
 
-handle_end(test, Data, Parent) ->
+handle_begin(group, Data, St0) ->
+    St = release(St0),
+    case proplists:get_value(id, Data) of
+        [K] -> St#st{began = (St#st.began)#{K => true}};
+        _ -> St
+    end;
+handle_begin(_, _, St) -> release(St).
+
+handle_end(test, Data, St0) ->
+    St = release(St0),
     case proplists:get_value(status, Data) of
-        ok -> ok;
-        Status -> Parent ! {test_impact_failure, failure(Data, Status)}
+        ok -> St;
+        Status -> fail(top(Data), failure(Data, Status), St)
+    end;
+handle_end(group, Data, St0) ->
+    St = release(St0),
+    case proplists:get_value(id, Data) of
+        [K] -> finish(K, St);
+        _ -> St
+    end;
+handle_end(_, _, St) -> release(St).
+
+handle_cancel(_, Data, St = #st{held = Held}) ->
+    case {proplists:get_value(id, Data), proplists:get_value(reason, Data)} of
+        {[], {abort, Why}} when Held =/= none ->
+            release(fail(Held, io_lib:format("  ~0tP~n", [Why, 40]), St));
+        {[], _} -> release(St);
+        {Id, Why} ->
+            St1 = release(St),
+            K = hd(Id),
+            case maps:is_key(K, St1#st.began) of
+                false -> St1;
+                true ->
+                    St2 = case Why of
+                        undefined -> St1;
+                        _ -> fail(K, io_lib:format("  cancelled: ~0tP~n", [Why, 40]), St1)
+                    end,
+                    case Id of
+                        [K] -> St2#st{held = K};
+                        _ -> St2
+                    end
+            end
+    end.
+
+terminate(_, St) -> release(St).
+
+release(St = #st{held = none}) -> St;
+release(St = #st{held = K, failures = Fs}) ->
+    St1 = case maps:is_key(K, Fs) of
+        true -> St;
+        false -> fail(K, "  cancelled\n", St)
     end,
-    Parent;
-handle_end(_, _, Parent) -> Parent.
+    finish(K, St1#st{held = none}).
 
-handle_cancel(_, Data, Parent) ->
-    Parent ! {test_impact_failure, io_lib:format("  cancelled: ~0tp~n", [proplists:get_value(reason, Data)])},
-    Parent.
+top(Data) ->
+    case proplists:get_value(id, Data) of
+        [K | _] -> K;
+        _ -> 0
+    end.
 
-terminate(_, Parent) -> Parent.
+fail(K, Text, St = #st{failures = Fs}) ->
+    St#st{failures = Fs#{K => [Text | maps:get(K, Fs, [])]}}.
+
+finish(K, St = #st{to = {Parent, Ref}, ids = Ids, failures = Fs}) ->
+    case maps:find(K, Fs) of
+        error ->
+            io:put_chars("."),
+            Parent ! {test_impact_outcome, Ref, K, passed};
+        {ok, Texts} ->
+            io:format("~nFAIL ~s~n~s", [maps:get(K, Ids), lists:reverse(Texts)]),
+            Parent ! {test_impact_outcome, Ref, K, failed}
+    end,
+    St#st{failures = maps:remove(K, Fs), began = maps:remove(K, St#st.began)}.
 
 failure(Data, Status) ->
     Out = proplists:get_value(output, Data, []),

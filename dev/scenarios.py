@@ -124,6 +124,17 @@ SCENARIOS = [
         {"brand_new_test:brand_new_test"},
         set(),
     ),
+    # The first test starts a server linked to its own process and the second
+    # uses it. The baseline full run, which retries nothing, fails unless the
+    # server outlives the first test, as under `gleam test`.
+    (
+        "server a test starts and a later test uses",
+        "src/shared_server.erl",
+        "N + 1}",
+        "N + 2}",
+        {"shared_test:first_starts_it_test", "shared_test:second_finds_it_test"},
+        set(),
+    ),
     # Accepted misses.
     (
         "data file read at runtime",

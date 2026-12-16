@@ -153,9 +153,10 @@ Notes:
 
 ### Why `gleam test` stays the gate
 
-test_impact runs each test on its own and in its own order. A test that only
-passes after another one, or only fails when run with others, can behave
-differently under `gleam test`. Keeping `gleam test` as the gate also covers
+test_impact runs only the tests a change can reach, in one EUnit run as
+`gleam test` does, but without the tests it skipped. A test that only passes
+after another one, or only fails when run with others, can behave differently
+under `gleam test`. Keeping `gleam test` as the gate also covers
 everything in [What it can miss](#what-it-can-miss).
 
 ## Design

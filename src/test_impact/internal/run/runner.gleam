@@ -1,5 +1,5 @@
-//// Finds the project's tests as gleeunit does and runs them, each alone, in a
-//// VM that counts which functions they entered.
+//// Finds the project's tests as gleeunit does and runs them in one EUnit run,
+//// in a VM that counts which functions each one entered.
 
 import gleam/bool
 import gleam/int
