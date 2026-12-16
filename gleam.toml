@@ -1,0 +1,14 @@
+name = "test_impact"
+version = "0.1.0"
+target = "erlang"
+gleam = ">= 1.18.0"
+internal_modules = ["test_impact/internal", "test_impact/internal/*"]
+licenses = ["Apache-2.0"]
+description = "Run only the Gleam tests a change can reach: JIT function counters and compiled-code fingerprints on the BEAM."
+repository = { type = "github", user = "gleam-dream", repo = "test_impact" }
+
+[dependencies]
+gleam_stdlib = ">= 0.70.0 and < 2.0.0"
+
+[dev-dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
