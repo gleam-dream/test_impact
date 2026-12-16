@@ -48,7 +48,7 @@ write_report(Path, {Full, Reason, Ran, Skipped}) ->
     %% The json module arrived in OTP 27; an older VM runs every test and
     %% says that the report was not saved.
     JsonAvailable = code:ensure_loaded(json) =:= {module, json},
-    case JsonAvailable andalso filelib:ensure_dir(Path) of
+    Written = case JsonAvailable andalso filelib:ensure_dir(Path) of
         false -> {error, <<"writing it needs OTP 27 or later">>};
         ok ->
             case file:write_file(Path, json:encode(Doc)) of
@@ -56,6 +56,12 @@ write_report(Path, {Full, Reason, Ran, Skipped}) ->
                 {error, R} -> {error, unicode:characters_to_binary(file:format_error(R))}
             end;
         {error, R} -> {error, unicode:characters_to_binary(file:format_error(R))}
-    end.
+    end,
+    %% A report from an earlier run must not pass for this one's.
+    case Written of
+        {ok, nil} -> ok;
+        {error, _} -> _ = file:delete(Path), ok
+    end,
+    Written.
 
 halt(Code) -> erlang:halt(Code).
