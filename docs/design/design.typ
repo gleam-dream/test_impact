@@ -241,11 +241,6 @@
   ])
 
   #pending-ledger(
-    pending-entry(title: "Build the five units", kind: "build", since: "2026-12-16", adr: [#adr(1)])[
-      The command, runner, fingerprints, map and selection are accepted with
-      this design and not yet built. The evaluation prototype answered each
-      unit's question; the package rebuilds them.
-    ],
     pending-entry(title: "Whether data files under priv/ should select tests", kind: "ruling", since: "2026-12-16")[
       A change to a data file read at runtime selects nothing today. One
       dash-crm pull request changed recipe files that 175 tests read. Undecided:
