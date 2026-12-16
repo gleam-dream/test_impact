@@ -12,9 +12,9 @@ main() ->
     [Request, Response] = init:get_plain_arguments(),
     {ok, Bin} = file:read_file(Request),
     {Project, Ebins, Ids, Counters} = binary_to_term(Bin),
-    %% The runner's own code runs around each test; it is not what the test
+    %% The worker's own code runs around each test; it is not what the test
     %% reached.
-    Modules = load(Ebins) -- [?MODULE, test_impact_fingerprint_ffi],
+    Modules = load(Ebins) -- [?MODULE],
     case application:ensure_all_started(binary_to_atom(Project)) of
         {ok, _} -> ok;
         {error, Why} ->
@@ -83,24 +83,32 @@ result({_, Ref}, K, Id, Modules, Counters, Crash) ->
     Entered = receive {test_impact_entered, Ref, K, E} -> E
               after 0 -> entered(Modules, Counters)
               end,
+    %% The listener printed every outcome it answered; a test it never
+    %% answered for is failed here, with the crash that cut the run short.
     Outcome = receive {test_impact_outcome, Ref, K, O} -> O
-              after 0 -> failed
+              after 0 ->
+                  io:format("~nFAIL ~s~n~s", [Id, no_outcome(Crash)]),
+                  failed
               end,
-    Crash =/= [] andalso io:format("~nFAIL ~s~n~s", [Id, Crash]),
     {Id, Outcome, Entered}.
+
+no_outcome([]) -> "  EUnit reported no outcome\n";
+no_outcome(Crash) -> Crash.
 
 reset(M) -> try code:reset_coverage(M) catch _:_ -> ok end.
 
 entered(_Modules, false) -> [];
-entered(Modules, true) -> lists:append([entered(M) || M <- Modules]).
+entered(Modules, true) ->
+    %% Every counter is read before the first key is made, so the key
+    %% function's own calls are not counted as what the test entered.
+    Read = [{M, Fs} || M <- Modules, Fs <- [entered(M)], Fs =/= []],
+    lists:append([[test_impact_fingerprint_ffi:key(M, '$module', 0)
+                   | [test_impact_fingerprint_ffi:key(M, F, A) || {F, A} <- Fs]]
+                  || {M, Fs} <- Read]).
 
 entered(M) ->
     try code:get_coverage(function, M) of
-        Counts ->
-            case [test_impact_fingerprint_ffi:key(M, F, A) || {{F, A}, N} <- Counts, N > 0] of
-                [] -> [];
-                Keys -> [test_impact_fingerprint_ffi:key(M, '$module', 0) | Keys]
-            end
+        Counts -> [FA || {FA, N} <- Counts, N > 0]
     catch _:_ -> []
     end.
 
