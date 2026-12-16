@@ -1,6 +1,7 @@
 # test_impact
 
-Run only the Gleam tests your change can reach.
+Test impact analysis (TIA) for Gleam: run only the tests your change can
+reach.
 
 ```console
 $ gleam run -m test_impact
@@ -158,3 +159,12 @@ everything in [What it can miss](#what-it-can-miss).
 
 The design, with its rules and the misses it accepts, is in
 [`docs/design/`](docs/design/design.typ).
+
+## Thanks
+
+test_impact is inspired by
+[laser_beam_tia](https://github.com/Trellys-LLC/laser_beam_tia), test impact
+analysis for Elixir's ExUnit by Trellys. Its use of the OTP 27 JIT function
+counters to record what each test enters is the core this package builds on.
+Gleam needs less of the rest, since it has no macros and no compile-time
+configuration for a change to hide in.
