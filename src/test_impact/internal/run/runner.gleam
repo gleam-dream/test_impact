@@ -1,6 +1,9 @@
 //// Finds the project's tests as gleeunit does and runs them, each alone, in a
 //// VM that counts which functions they entered.
 
+import gleam/bool
+import gleam/int
+import gleam/io
 import gleam/list
 import gleam/result
 import test_impact/internal/map/test_map.{
@@ -27,6 +30,7 @@ pub fn run(
   tests tests: List(TestId),
   counters counters: Bool,
 ) -> Result(List(RunResult), String) {
+  use <- bool.guard(tests == [], Ok([]))
   use first <- result.try(run_child(project, ebins(), tests, counters))
   let failed =
     list.filter_map(first, fn(r) {
@@ -38,6 +42,11 @@ pub fn run(
   case failed {
     [] -> Ok(first)
     _ -> {
+      io.println(
+        "test_impact: running "
+        <> int.to_string(list.length(failed))
+        <> " failed test(s) again, alone in a fresh VM",
+      )
       use second <- result.map(run_child(project, ebins(), failed, counters))
       let passed = list.filter(first, fn(r) { r.outcome == Passed })
       list.append(passed, second)

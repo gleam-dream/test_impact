@@ -177,13 +177,18 @@ fn report(
       #(id, why, outcome)
     })
   let failed = list.filter(ran, fn(r) { r.2 == "failed" })
-  list.each(ran, fn(r) {
-    io.println("  " <> r.2 <> "  " <> r.0 <> "  (" <> r.1 <> ")")
-  })
   let full = case plan {
     RunAll(because) -> #(True, full_reason(because))
     RunSome(..) -> #(False, "")
   }
+  // A full run lists only what failed; a selection lists each test and why.
+  let listed = case full.0 {
+    True -> failed
+    False -> ran
+  }
+  list.each(listed, fn(r) {
+    io.println("  " <> r.2 <> "  " <> r.0 <> "  (" <> r.1 <> ")")
+  })
   write_report(report_path, #(full.0, full.1, ran, skipped))
   io.println(
     "test_impact: "
@@ -192,7 +197,11 @@ fn report(
     <> int.to_string(list.length(failed))
     <> " failed, "
     <> int.to_string(list.length(skipped))
-    <> " skipped (they entered no changed function); report in "
+    <> case skipped {
+      [] -> " skipped"
+      _ -> " skipped (they entered no changed function)"
+    }
+    <> "; report in "
     <> report_path,
   )
   case failed {

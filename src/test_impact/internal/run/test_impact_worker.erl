@@ -18,6 +18,7 @@ main() ->
             halt(2)
     end,
     Results = [run(Id, Modules, Counters) || Id <- Ids],
+    io:nl(),
     ok = file:write_file(Response, term_to_binary(Results, [{compressed, 1}])),
     halt(0).
 
@@ -46,8 +47,8 @@ run(Id, Modules, Counters) ->
     end,
     Failures = collect_failures([]),
     case Outcome of
-        passed -> io:format("pass ~s~n", [Id]);
-        failed -> io:format("FAIL ~s~n~s", [Id, Failures])
+        passed -> io:put_chars(".");
+        failed -> io:format("~nFAIL ~s~n~s", [Id, Failures])
     end,
     {Id, Outcome, Entered}.
 
@@ -102,4 +103,25 @@ failure(Data, Status) ->
         0 -> [];
         _ -> ["  output:\n", Out, "\n"]
     end,
-    [io_lib:format("  ~0tP~n", [Status, 40]) | Output].
+    [describe(Status) | Output].
+
+%% Gleam's assert, panic, todo and let assert errors carry the file, line,
+%% message and values; anything else is printed as the Erlang term.
+describe({error, {_Class, #{gleam_error := _, file := File, line := Line, message := Message} = E, _Stack}}) ->
+    Values = case E of
+        #{left := #{value := L}, right := #{value := R}} ->
+            [io_lib:format("    left:  ~ts~n    right: ~ts~n", [inspect(L), inspect(R)])];
+        #{value := V} -> [io_lib:format("    value: ~ts~n", [inspect(V)])];
+        _ -> []
+    end,
+    [io_lib:format("  ~ts:~b ~ts~n", [File, Line, Message]) | Values];
+describe({error, {Class, Reason, Stack}}) ->
+    io_lib:format("  ~p: ~0tP~n    ~0tP~n", [Class, Reason, 30, Stack, 20]);
+describe(Status) ->
+    io_lib:format("  ~0tP~n", [Status, 40]).
+
+%% Gleam syntax when the standard library is loaded, Erlang syntax otherwise.
+inspect(V) ->
+    try 'gleam@string':inspect(V)
+    catch _:_ -> io_lib:format("~0tP", [V, 30])
+    end.
