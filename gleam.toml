@@ -4,7 +4,7 @@ target = "erlang"
 gleam = ">= 1.18.0"
 internal_modules = ["test_impact/internal", "test_impact/internal/*"]
 licenses = ["Apache-2.0"]
-description = "Test impact analysis (TIA) for Gleam: run only the tests a change can reach."
+description = "Test impact analysis (TIA) for Gleam on the BEAM: run only the tests a change can reach. Erlang target only."
 repository = { type = "github", user = "gleam-dream", repo = "test_impact" }
 
 [dependencies]

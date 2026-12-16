@@ -1,7 +1,8 @@
 # test_impact
 
-Test impact analysis (TIA) for Gleam: run only the tests your change can
-reach.
+Test impact analysis (TIA) for Gleam on the BEAM: run only the tests your
+change can reach. It works on the Erlang target only; the JavaScript target
+is not supported.
 
 ```console
 $ gleam run -m test_impact
@@ -56,7 +57,9 @@ When you know a test depends on one of these, name it with `--include`.
 
 ## Requirements
 
-- The Erlang target, on OTP 27 or later with the JIT. On anything else every
+- The Erlang target. test_impact runs on the BEAM and cannot select tests
+  for the JavaScript target.
+- OTP 27 or later with the JIT. On an older OTP, or without the JIT, every
   test runs and no map is recorded.
 - Tests laid out for gleeunit: modules under `test/`, test functions ending in
   `_test`, EUnit generators ending in `_test_`.
