@@ -11,14 +11,14 @@ compile(Name, Source) ->
     {ok, _} = compile:file(Src, [{outdir, Dir}, return_errors]),
     list_to_binary(Dir).
 
-%% An earlier run's report that cannot be overwritten, in a directory that
-%% still allows removing it.
+%% A report path that no process can write, root included: a link into a
+%% directory that does not exist. Removing the link still works.
 unwritable_report(Name) ->
     Path = filename:join(["build", "test_impact_fixtures", binary_to_list(Name), "report.json"]),
     ok = filelib:ensure_dir(Path),
-    _ = file:change_mode(Path, 8#644),
-    ok = file:write_file(Path, <<"{\"earlier\":true}">>),
-    ok = file:change_mode(Path, 8#444),
+    _ = file:delete(Path),
+    ok = file:make_symlink("missing/report.json", Path),
     list_to_binary(Path).
 
-exists(Path) -> filelib:is_regular(Path).
+%% True for a file or a link, dangling or not.
+exists(Path) -> element(1, file:read_link_info(Path)) =:= ok.
