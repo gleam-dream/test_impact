@@ -120,8 +120,19 @@ SCENARIOS = [
         "new failing test",
         "test/brand_new_test.gleam",
         None,
-        "pub fn brand_new_test() {\n  assert 1 == 2\n}\n",
+        'pub fn brand_new_test() {\n  assert ellipsis() == "..."\n}\n\nfn ellipsis() {\n  "…"\n}\n',
         {"brand_new_test:brand_new_test"},
+        set(),
+    ),
+    # The first test starts a server linked to its own process and the second
+    # uses it. The baseline full run, which retries nothing, fails unless the
+    # server outlives the first test, as under `gleam test`.
+    (
+        "server a test starts and a later test uses",
+        "src/shared_server.erl",
+        "N + 1}",
+        "N + 2}",
+        {"shared_test:first_starts_it_test", "shared_test:second_finds_it_test"},
         set(),
     ),
     # Accepted misses.
@@ -188,6 +199,13 @@ def check(name, project, map_copy, env, expected, misses):
         )
     if failed - ran:
         problems.append(f"failed tests outside the run {sorted(failed - ran)}")
+    # Every failure is printed with its reason; a test the listener never
+    # answered for means the listener crashed and the reason was lost.
+    unprinted = {t for t in failed if f"FAIL {t}" not in result.stdout}
+    if unprinted:
+        problems.append(f"failed tests with no FAIL line {sorted(unprinted)}")
+    if "EUnit reported no outcome" in result.stdout:
+        problems.append("a test got no outcome from EUnit")
     status = "ok  " if not problems else "FAIL"
     print(
         f"{status} {name}: ran {len(ran)}"

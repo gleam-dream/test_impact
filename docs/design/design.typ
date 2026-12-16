@@ -72,7 +72,7 @@
         (from: "selection", to: "map", relation: "dataflow", label: "reads entered functions"),
         (from: "fingerprints", to: "selection", relation: "dataflow", label: "changed functions"),
         (from: "command", to: "runner", relation: "call", label: "run the selection"),
-        (from: "runner", to: "tests", relation: "call", label: "each test alone"),
+        (from: "runner", to: "tests", relation: "call", label: "one EUnit run"),
         (from: "runner", to: "map", relation: "dataflow", label: "refresh what ran"),
       ),
       caption: [The map records, for each test, the functions it entered and
@@ -98,7 +98,7 @@
     *Pull request commit.* CI restores the newest map from main and runs
     `gleam run -m test_impact`. The command fingerprints the build,
     selects the tests that entered a changed function, adds new tests and tests
-    that were failing, and runs them each alone in a child VM. It prints what
+    that were failing, and runs them in one EUnit run in a child VM. It prints what
     it ran and why, and what it skipped. A test that fails is run once more on
     its own before it is reported.
 
@@ -144,9 +144,9 @@
     #unit(
       id: "runner",
       title: "Runner",
-      overview: [Finds the project's tests as gleeunit does and runs each one
-        alone in a VM started with the JIT function counters, recording its
-        outcome and the functions it entered.],
+      overview: [Finds the project's tests as gleeunit does and runs them in
+        one EUnit run, in a VM started with the JIT function counters,
+        recording each test's outcome and the functions it entered.],
       interface: (
         [Discover tests: exported functions ending in `_test`, and EUnit
           generators ending in `_test_`, in every module under `test/`.],
@@ -156,8 +156,13 @@
       invariants: (
         [Starts the project's OTP application before the tests, as `gleam
           test` does.],
-        [A test's outcome matches what gleeunit would report for it alone,
-          timeouts included.],
+        [The tests share one test process, as under `gleam test`: a process
+          a test starts linked to itself outlives that test, and a later test
+          can use it.],
+        [A test's outcome matches what gleeunit reports for it in the same
+          run, timeouts included. A timeout ends the shared test process; the
+          tests after it run on in a new one, where gleeunit would cancel
+          them.],
         [In a selection, a failing test is run once more in a fresh VM before
           it counts as failed, because a subset puts tests next to new
           neighbours. A full run reruns nothing.],
