@@ -230,8 +230,9 @@
         [Every test runs when the map is absent or the environment changed.],
       ),
       side-effects: (),
-      verification: [The 17 scenarios from the evaluation, each with the
-        tests it must select.],
+      verification: [`python3 dev/scenarios.py` applies one kind of change
+        at a time to the project in `scenarios/` and checks the tests that
+        run, and the misses the design accepts.],
       paths: ("src/test_impact/internal/select",),
     )
   ])

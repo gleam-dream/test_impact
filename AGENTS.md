@@ -10,7 +10,7 @@
 
 ## Validation
 
-- `sh dev/test`: build without warnings, then `gleam test`. CI runs it, with `nix flake check` and the design gate.
+- `sh dev/test`: build without warnings, `gleam test`, then `python3 dev/scenarios.py`, which edits a scratch copy of `scenarios/demo` one change at a time and checks what the tool selects. CI runs it, with `nix flake check` and the design gate.
 
 ## Releasing
 

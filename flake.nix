@@ -35,6 +35,7 @@
           programs.nixfmt.enable = true;
           programs.prettier.enable = true;
           programs.shfmt.enable = true;
+          programs.ruff-format.enable = true;
           settings.formatter.shfmt.options = [
             "-i"
             "2"
@@ -57,6 +58,8 @@
             # The JIT function counters need OTP 27 or later.
             beam29Packages.erlang
             beam29Packages.rebar3
+            # dev/scenarios.py
+            python3
           ];
         };
 

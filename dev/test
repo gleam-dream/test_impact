@@ -4,3 +4,6 @@ set -eu
 cd "$(dirname "$0")/.."
 gleam build --warnings-as-errors
 gleam test
+# What the selection picks for each kind of change, from a scratch copy of
+# scenarios/.
+python3 dev/scenarios.py

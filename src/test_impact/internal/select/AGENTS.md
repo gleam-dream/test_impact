@@ -17,7 +17,7 @@ Invariants:
 
 Side effects: None
 
-Verification: The 17 scenarios from the evaluation, each with the tests it must select.
+Verification: `python3 dev/scenarios.py` applies one kind of change at a time to the project in `scenarios/` and checks the tests that run, and the misses the design accepts.
 
 Source: [docs/design/design.typ#unit-selection](../../../../docs/design/design.typ#unit-selection)
 
