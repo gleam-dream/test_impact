@@ -1,6 +1,8 @@
 # test_impact
 
-Run only the Gleam tests your change can reach.
+Test impact analysis (TIA) for Gleam on the BEAM: run only the tests your
+change can reach. It works on the Erlang target only; the JavaScript target
+is not supported.
 
 ```console
 $ gleam run -m test_impact
@@ -55,7 +57,9 @@ When you know a test depends on one of these, name it with `--include`.
 
 ## Requirements
 
-- The Erlang target, on OTP 27 or later with the JIT. On anything else every
+- The Erlang target. test_impact runs on the BEAM and cannot select tests
+  for the JavaScript target.
+- OTP 27 or later with the JIT. On an older OTP, or without the JIT, every
   test runs and no map is recorded.
 - Tests laid out for gleeunit: modules under `test/`, test functions ending in
   `_test`, EUnit generators ending in `_test_`.
@@ -158,3 +162,12 @@ everything in [What it can miss](#what-it-can-miss).
 
 The design, with its rules and the misses it accepts, is in
 [`docs/design/`](docs/design/design.typ).
+
+## Thanks
+
+test_impact is inspired by
+[laser_beam_tia](https://github.com/Trellys-LLC/laser_beam_tia), test impact
+analysis for Elixir's ExUnit by Trellys. Its use of the OTP 27 JIT function
+counters to record what each test enters is the core this package builds on.
+Gleam needs less of the rest, since it has no macros and no compile-time
+configuration for a change to hide in.
