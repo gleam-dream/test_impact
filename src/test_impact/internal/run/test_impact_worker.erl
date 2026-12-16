@@ -12,7 +12,9 @@ main() ->
     [Request, Response] = init:get_plain_arguments(),
     {ok, Bin} = file:read_file(Request),
     {Project, Ebins, Ids, Counters} = binary_to_term(Bin),
-    Modules = load(Ebins),
+    %% The runner's own code runs around each test; it is not what the test
+    %% reached.
+    Modules = load(Ebins) -- [?MODULE, test_impact_fingerprint_ffi],
     case application:ensure_all_started(binary_to_atom(Project)) of
         {ok, _} -> ok;
         {error, Why} ->
