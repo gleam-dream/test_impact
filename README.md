@@ -62,18 +62,12 @@ When you know a test depends on one of these, name it with `--include`.
 
 ## Install
 
-Add it to the dev dependencies in `gleam.toml`, and keep its data out of Git:
-
-```toml
-[dev_dependencies]
-test_impact = { git = "https://github.com/gleam-dream/test_impact", ref = "main" }
-```
+Add it as a dev dependency, and keep its data out of Git:
 
 ```sh
+gleam add --dev test_impact
 echo .test_impact/ >> .gitignore
 ```
-
-Once it's on Hex, `gleam add --dev test_impact` will do instead.
 
 ## Local development
 
