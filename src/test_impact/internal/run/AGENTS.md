@@ -15,7 +15,7 @@ Invariants:
 
 - Starts the project's OTP application before the tests, as `gleam test` does.
 - A test's outcome matches what gleeunit would report for it alone, timeouts included.
-- A failing test is run once more on its own before it counts as failed, because a subset puts tests next to new neighbours.
+- In a selection, a failing test is run once more in a fresh VM before it counts as failed, because a subset puts tests next to new neighbours. A full run reruns nothing.
 
 Side effects:
 

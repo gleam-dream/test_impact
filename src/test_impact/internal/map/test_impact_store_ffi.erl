@@ -13,7 +13,11 @@ read(Path) ->
     end.
 
 write(Path, Term) ->
-    Tmp = <<Path/binary, ".tmp">>,
+    %% A temporary name of this write alone, so concurrent writes never publish
+    %% each other's unfinished file.
+    Unique = integer_to_binary(erlang:unique_integer([positive])),
+    Pid = list_to_binary(os:getpid()),
+    Tmp = <<Path/binary, ".", Pid/binary, "-", Unique/binary, ".tmp">>,
     case filelib:ensure_dir(Path) of
         ok ->
             case file:write_file(Tmp, term_to_binary(Term, [{compressed, 6}])) of

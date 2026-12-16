@@ -46,7 +46,9 @@ relabel(T, L) when is_tuple(T) -> list_to_tuple(relabel(tuple_to_list(T), L));
 relabel([H | T], L) -> [relabel(H, L) | relabel(T, L)];
 relabel(X, _) -> X.
 
-unplace(#{gleam_error := _} = E) ->
+%% Only the errors the Gleam compiler builds, which always name their module,
+%% function, file and line; any other map is left whole.
+unplace(#{gleam_error := _, module := _, function := _, file := _, line := _} = E) ->
     maps:without([line, start, 'end', value_start, value_end, pattern_start,
                   pattern_end, expression_start, expression_end], E);
 unplace(X) -> X.

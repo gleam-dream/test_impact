@@ -17,7 +17,7 @@ Interface:
 Invariants:
 
 - Exits with failure when any test that ran failed, and only then.
-- Ends every run with what it ran, why, and what it skipped, as text and as machine-readable output.
+- Ends every run with what it ran and why, and how many it skipped. The machine-readable report names every test that ran, with its reason and outcome, and every test it skipped. A full run lists only its failures as text.
 
 Side effects:
 

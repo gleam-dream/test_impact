@@ -45,8 +45,10 @@ data file, an environment variable.
 
 ## In CI
 
-Run the full suite on the main branch and keep its map; run the selection on
-pull requests from the newest map of main. With GitHub Actions:
+Keep `gleam test` as the check that gates a merge, in the merge queue or as the
+required check. On the main branch, refresh the map with a full run and keep
+it; on pull requests, run the selection from the newest map of main for fast
+feedback. With GitHub Actions:
 
 ```yaml
 # On push to main
@@ -68,7 +70,10 @@ pull requests from the newest map of main. With GitHub Actions:
 A pull request can read caches saved on the default branch, and the key prefix
 restores the newest. The map is not tied to a commit: an older one only selects
 more, because everything that changed since it was recorded counts as changed.
-Keep the full run as the required check before merging, or in a merge queue.
+
+A full run reruns nothing, but it still runs each test alone, in an order of
+its own. A test that passes only after another one, or only alone, can pass
+there and fail under `gleam test`, which is why `gleam test` stays the gate.
 
 ## Design
 

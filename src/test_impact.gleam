@@ -8,6 +8,7 @@
 //// The map lives in `.test_impact/map` and the last run's report in
 //// `.test_impact/report.json`.
 
+import gleam/bool
 import gleam/dict
 import gleam/int
 import gleam/io
@@ -60,6 +61,7 @@ fn parse(arguments: List(String), command: Command) -> Result(Command, String) {
 }
 
 fn execute(project: String, command: Command) -> Nil {
+  stop_application(project)
   let ebins = runner.ebins()
   let discovered = runner.discover()
   let counters = runner.counters_supported()
@@ -70,7 +72,7 @@ fn execute(project: String, command: Command) -> Nil {
     )
   let map = store.read(map_path)
   case command {
-    Why(id) -> explain(map, build, discovered, id)
+    Why(id) -> explain(map, build, discovered, counters, id)
     Run(full:, include:) ->
       case resolve(include, discovered) {
         Error(name) -> fail("no test or test module named " <> name)
@@ -127,7 +129,18 @@ fn run(
       #(list.map(run, fn(pair) { #(pair.0, Some(pair.1)) }), skipped)
     }
   }
-  case runner.run(project:, tests: list.map(to_run, fn(p) { p.0 }), counters:) {
+  let retry = case plan {
+    RunAll(..) -> False
+    RunSome(..) -> True
+  }
+  case
+    runner.run(
+      project:,
+      tests: list.map(to_run, fn(p) { p.0 }),
+      counters:,
+      retry:,
+    )
+  {
     Error(message) -> fail(message)
     Ok(results) -> {
       case counters {
@@ -189,7 +202,10 @@ fn report(
   list.each(listed, fn(r) {
     io.println("  " <> r.2 <> "  " <> r.0 <> "  (" <> r.1 <> ")")
   })
-  write_report(report_path, #(full.0, full.1, ran, skipped))
+  let saved = case write_report(report_path, #(full.0, full.1, ran, skipped)) {
+    Ok(Nil) -> "report in " <> report_path
+    Error(why) -> "report not saved: " <> why
+  }
   io.println(
     "test_impact: "
     <> int.to_string(list.length(ran) - list.length(failed))
@@ -201,8 +217,8 @@ fn report(
       [] -> " skipped"
       _ -> " skipped (they entered no changed function)"
     }
-    <> "; report in "
-    <> report_path,
+    <> "; "
+    <> saved,
   )
   case failed {
     [] -> Nil
@@ -214,18 +230,22 @@ fn explain(
   map: Option(TestMap),
   build: selection.Build,
   discovered: List(TestId),
+  counters: Bool,
   id: TestId,
 ) -> Nil {
-  case list.contains(discovered, id) {
-    False -> fail("no test named " <> id)
-    True ->
-      case selection.plan(map, build, [id], []) {
-        RunAll(because) -> io.println(id <> " runs: " <> full_reason(because))
-        RunSome(run: [#(_, reason)], ..) ->
-          io.println(id <> " runs: " <> describe(reason))
-        RunSome(..) ->
-          io.println(id <> " is skipped: it entered no changed function")
-      }
+  use <- bool.lazy_guard(!list.contains(discovered, id), fn() {
+    fail("no test named " <> id)
+  })
+  let plan = case counters {
+    False -> RunAll(NoCounters)
+    True -> selection.plan(map, build, [id], [])
+  }
+  case plan {
+    RunAll(because) -> io.println(id <> " runs: " <> full_reason(because))
+    RunSome(run: [#(_, reason)], ..) ->
+      io.println(id <> " runs: " <> describe(reason))
+    RunSome(..) ->
+      io.println(id <> " is skipped: it entered no changed function")
   }
 }
 
@@ -261,11 +281,14 @@ fn project_name() -> Result(String, Nil)
 @external(erlang, "test_impact_ffi", "build")
 fn build() -> Result(Nil, String)
 
+@external(erlang, "test_impact_ffi", "stop_application")
+fn stop_application(project: String) -> Nil
+
 @external(erlang, "test_impact_ffi", "write_report")
 fn write_report(
   path: String,
   report: #(Bool, String, List(#(String, String, String)), List(String)),
-) -> Nil
+) -> Result(Nil, String)
 
 @external(erlang, "test_impact_ffi", "halt")
 fn halt(code: Int) -> Nil

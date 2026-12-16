@@ -22,16 +22,18 @@ pub fn discover() -> List(TestId)
 @external(erlang, "test_impact_runner_ffi", "counters_supported")
 pub fn counters_supported() -> Bool
 
-/// Runs the tests, then runs each one that failed again in a fresh VM,
-/// because a selection puts tests next to neighbours they never had. The
-/// second run's result stands.
+/// Runs the tests. With `retry`, each one that failed runs again in a fresh
+/// VM, because a selection puts tests next to neighbours they never had, and
+/// the second run's result stands. A full run, the gate, retries nothing.
 pub fn run(
   project project: String,
   tests tests: List(TestId),
   counters counters: Bool,
+  retry retry: Bool,
 ) -> Result(List(RunResult), String) {
   use <- bool.guard(tests == [], Ok([]))
   use first <- result.try(run_child(project, ebins(), tests, counters))
+  use <- bool.guard(!retry, Ok(first))
   let failed =
     list.filter_map(first, fn(r) {
       case r.outcome {

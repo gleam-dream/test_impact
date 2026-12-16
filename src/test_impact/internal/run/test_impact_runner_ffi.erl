@@ -22,17 +22,21 @@ module_of(F) ->
 
 is_test(Name) -> lists:suffix("_test", Name) orelse lists:suffix("_test_", Name).
 
+%% code:coverage_support/0 arrived in OTP 27; an older VM runs every test.
 counters_supported() ->
-    erlang:system_info(emu_flavor) =:= jit andalso code:coverage_support().
+    erlang:system_info(emu_flavor) =:= jit
+        andalso erlang:function_exported(code, coverage_support, 0)
+        andalso code:coverage_support().
 
 %% Starts the child, relays its output, and answers each test's result as a
 %% Gleam RunResult.
 run_child(Project, Ebins, Ids, Counters) ->
     Dir = ".test_impact",
     ok = filelib:ensure_path(Dir),
-    Request = filename:join(Dir, "request"),
-    Response = filename:join(Dir, "response"),
-    file:delete(Response),
+    %% Names of this run alone, so two runs in one project never swap files.
+    Run = integer_to_list(erlang:unique_integer([positive])) ++ "-" ++ os:getpid(),
+    Request = filename:join(Dir, "request-" ++ Run),
+    Response = filename:join(Dir, "response-" ++ Run),
     ok = file:write_file(Request, term_to_binary({Project, Ebins, Ids, Counters})),
     Erl = filename:join([code:root_dir(), "bin", "erl"]),
     Flags = case Counters of true -> ["+JPcover", "function_counters"]; false -> [] end,
@@ -40,13 +44,16 @@ run_child(Project, Ebins, Ids, Counters) ->
         ++ ["-eval", "test_impact_worker:main()", "-extra", Request, Response],
     Port = open_port({spawn_executable, Erl},
                      [{args, Args}, exit_status, use_stdio, stderr_to_stdout, binary, {line, 65536}]),
-    case relay(Port) of
+    Result = case relay(Port) of
         0 ->
             {ok, Bin} = file:read_file(Response),
             {ok, [{run_result, Id, Outcome, Entered} || {Id, Outcome, Entered} <- binary_to_term(Bin)]};
         Status ->
             {error, iolist_to_binary(io_lib:format("the test VM exited with status ~b", [Status]))}
-    end.
+    end,
+    file:delete(Request),
+    file:delete(Response),
+    Result.
 
 relay(Port) ->
     receive

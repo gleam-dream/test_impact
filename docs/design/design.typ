@@ -96,7 +96,7 @@
 
   #section(title: "End-to-end walkthrough", lead: "A pull request selects; a merge runs everything and rebuilds the map.", body: [
     *Pull request commit.* CI restores the newest map from main and runs
-    `gleam run -m test_impact -- test`. The command fingerprints the build,
+    `gleam run -m test_impact`. The command fingerprints the build,
     selects the tests that entered a changed function, adds new tests and tests
     that were failing, and runs them each alone in a child VM. It prints what
     it ran and why, and what it skipped. A test that fails is run once more on
@@ -106,9 +106,9 @@
     touched a database query or a shared table, and adds the tests it suspects
     by name. It knows the merge run catches what it misses.
 
-    *Merge.* On main or in the merge queue, `test --full` runs every test, as
-    `gleam test` would, and writes a fresh map. The counters cost almost
-    nothing, so this is the full run the project already pays for.
+    *Merge.* The merge queue, or the required check, runs `gleam test`, which
+    stays the gate. On main, `gleam run -m test_impact -- --full` runs every
+    test and writes a fresh map for the next pull requests.
   ])
 
   #section(title: "Units", lead: "Five parts: the command, the runner, fingerprints, the map and selection.", body: [
@@ -127,8 +127,10 @@
       ),
       invariants: (
         [Exits with failure when any test that ran failed, and only then.],
-        [Ends every run with what it ran, why, and what it skipped, as text and
-          as machine-readable output.],
+        [Ends every run with what it ran and why, and how many it skipped. The
+          machine-readable report names every test that ran, with its reason
+          and outcome, and every test it skipped. A full run lists only its
+          failures as text.],
       ),
       side-effects: (
         [Writes the map through the map unit. Nothing else outside the build
@@ -156,8 +158,9 @@
           test` does.],
         [A test's outcome matches what gleeunit would report for it alone,
           timeouts included.],
-        [A failing test is run once more on its own before it counts as
-          failed, because a subset puts tests next to new neighbours.],
+        [In a selection, a failing test is run once more in a fresh VM before
+          it counts as failed, because a subset puts tests next to new
+          neighbours. A full run reruns nothing.],
       ),
       side-effects: (
         [Whatever the tests themselves do. The runner adds no state of its
