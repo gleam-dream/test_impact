@@ -1,0 +1,12 @@
+# A project the scenarios edit to check what test_impact selects. dev/scenarios
+# runs it from a scratch copy.
+name = "demo"
+version = "1.0.0"
+
+[dependencies]
+gleam_stdlib = ">= 0.70.0 and < 2.0.0"
+dep = { path = "../dep" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
+test_impact = { path = "../.." }

@@ -1,0 +1,260 @@
+"""Checks what test_impact selects for each kind of change.
+
+Copies scenarios/ to a scratch directory, records a map with a full run, then
+for each scenario applies one edit, runs the selection and compares the tests
+that ran with the expected set. Every scenario starts from the same map.
+
+Run from the repository root: python3 dev/scenarios.py
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# (name, file, old, new, tests that must run, tests it breaks that may be skipped)
+# A skipped broken test is a miss the design accepts: the full run on merge
+# catches it. See docs/adr/0001.
+SCENARIOS = [
+    (
+        "guard in a clause the test never took",
+        "src/calc/util.gleam",
+        "_ if x < lo -> lo",
+        "_ if x > 50 -> lo",
+        {"calc_test:bounded_test"},
+        set(),
+    ),
+    (
+        "private helper the compiler inlined",
+        "src/inl.gleam",
+        "x * 3",
+        "x * 4",
+        {"scenario_test:inlined_helper_test"},
+        set(),
+    ),
+    (
+        "pub const used by another module",
+        "src/consts.gleam",
+        "limit = 10",
+        "limit = 5",
+        {"scenario_test:const_test"},
+        set(),
+    ),
+    (
+        "path dependency",
+        "../dep/src/dep.gleam",
+        "  5",
+        "  6",
+        {"scenario_test:path_dep_test"},
+        set(),
+    ),
+    (
+        "Erlang FFI function",
+        "src/demo_ffi.erl",
+        "triple(X) -> X * 3.",
+        "triple(X) -> X * 4.",
+        {"scenario_test:ffi_test"},
+        set(),
+    ),
+    (
+        "test helper module",
+        "test/support/fixtures.gleam",
+        "21",
+        "22",
+        {"helper_test:fixture_test"},
+        set(),
+    ),
+    (
+        "closure passed to another module",
+        "src/uses.gleam",
+        "y + 1",
+        "y + 2",
+        {"scenario_test:closure_test"},
+        set(),
+    ),
+    (
+        "code run by a spawned process",
+        "src/worker.gleam",
+        "x * 10",
+        "x * 11",
+        {"scenario_test:process_test"},
+        set(),
+    ),
+    (
+        "test outside a *_test module",
+        "src/shape.gleam",
+        "w * h",
+        "w + h",
+        {"shape_test:area_test", "extra_checks:extra_test"},
+        set(),
+    ),
+    (
+        "EUnit generator test",
+        "src/greet.gleam",
+        '"Hello, "',
+        '"Hi, "',
+        {"greet_test:hello_test", "gen_test:slow_test_"},
+        set(),
+    ),
+    (
+        "generated SQL query text",
+        "src/sql.gleam",
+        "select count(*)::int",
+        "select (count(*) - count(*))::int",
+        {"sql_test:count_kind_test"},
+        set(),
+    ),
+    (
+        "comment only",
+        "src/calc.gleam",
+        "import calc/util",
+        "import calc/util\n\n// a note",
+        set(),
+        set(),
+    ),
+    (
+        "new failing test",
+        "test/brand_new_test.gleam",
+        None,
+        "pub fn brand_new_test() {\n  assert 1 == 2\n}\n",
+        {"brand_new_test:brand_new_test"},
+        set(),
+    ),
+    # Accepted misses.
+    (
+        "data file read at runtime",
+        "priv/data.txt",
+        "c\n",
+        "c\nd\n",
+        set(),
+        {"scenario_test:file_read_test"},
+    ),
+    (
+        "state written by an earlier test",
+        "test/state_test.gleam",
+        'put("x")',
+        'put("y")',
+        {"state_test:a_writes_test"},
+        {"state_test:b_reads_test"},
+    ),
+]
+
+# Changing an environment variable changes no code; the test that reads it
+# is an accepted miss.
+ENV_SCENARIO = (
+    "environment variable",
+    {"DEMO_MODE": "off"},
+    set(),
+    {"scenario_test:env_test"},
+)
+
+BASE_ENV = {"DEMO_MODE": "on"}
+
+
+def gleam_run(project, args, env_overrides):
+    env = {**os.environ, **BASE_ENV, **env_overrides}
+    return subprocess.run(
+        ["gleam", "run", "-m", "test_impact", "--", *args],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def report(project):
+    with open(os.path.join(project, ".test_impact", "report.json")) as f:
+        doc = json.load(f)
+    ran = {r["test"] for r in doc["ran"]}
+    failed = {r["test"] for r in doc["ran"] if r["outcome"] == "failed"}
+    return ran, failed
+
+
+def check(name, project, map_copy, env, expected, misses):
+    shutil.copy(map_copy, os.path.join(project, ".test_impact", "map"))
+    result = gleam_run(project, [], env)
+    ran, failed = report(project)
+    problems = []
+    if ran != expected:
+        problems.append(f"ran {sorted(ran)}, expected {sorted(expected)}")
+    caught_misses = misses & ran
+    if caught_misses:
+        problems.append(
+            f"now runs accepted misses {sorted(caught_misses)}: update the scenario"
+        )
+    if failed - ran:
+        problems.append(f"failed tests outside the run {sorted(failed - ran)}")
+    status = "ok  " if not problems else "FAIL"
+    print(
+        f"{status} {name}: ran {len(ran)}"
+        + (f", accepted misses {sorted(misses)}" if misses else "")
+    )
+    for p in problems:
+        print(f"       {p}")
+    if problems:
+        print(result.stdout[-2000:], result.stderr[-2000:])
+    return not problems
+
+
+def edit(project, path, old, new):
+    full = os.path.normpath(os.path.join(project, path))
+    if old is None:
+        with open(full, "w") as f:
+            f.write(new)
+        return lambda: os.remove(full)
+    with open(full) as f:
+        before = f.read()
+    if before.count(old) != 1:
+        raise SystemExit(f"{path}: expected exactly one {old!r}")
+    with open(full, "w") as f:
+        f.write(before.replace(old, new))
+
+    def revert():
+        with open(full, "w") as f:
+            f.write(before)
+
+    return revert
+
+
+def main():
+    scratch = tempfile.mkdtemp(prefix="test_impact_scenarios_")
+    try:
+        shutil.copytree(
+            os.path.join(ROOT, "scenarios"),
+            os.path.join(scratch, "scenarios"),
+            ignore=shutil.ignore_patterns("build", ".test_impact"),
+        )
+        project = os.path.join(scratch, "scenarios", "demo")
+        toml = os.path.join(project, "gleam.toml")
+        with open(toml) as f:
+            text = f.read()
+        with open(toml, "w") as f:
+            f.write(text.replace('path = "../.."', f'path = "{ROOT}"'))
+
+        baseline = gleam_run(project, ["--full"], {})
+        if baseline.returncode != 0:
+            print(baseline.stdout, baseline.stderr)
+            raise SystemExit("the baseline full run failed")
+        map_copy = os.path.join(scratch, "baseline-map")
+        shutil.copy(os.path.join(project, ".test_impact", "map"), map_copy)
+
+        ok = True
+        for name, path, old, new, expected, misses in SCENARIOS:
+            revert = edit(project, path, old, new)
+            try:
+                ok &= check(name, project, map_copy, {}, expected, misses)
+            finally:
+                revert()
+        name, env, expected, misses = ENV_SCENARIO
+        ok &= check(name, project, map_copy, env, expected, misses)
+        sys.exit(0 if ok else 1)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
