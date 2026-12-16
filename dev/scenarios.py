@@ -120,7 +120,7 @@ SCENARIOS = [
         "new failing test",
         "test/brand_new_test.gleam",
         None,
-        "pub fn brand_new_test() {\n  assert ellipsis() == \"...\"\n}\n\nfn ellipsis() {\n  \"…\"\n}\n",
+        'pub fn brand_new_test() {\n  assert ellipsis() == "..."\n}\n\nfn ellipsis() {\n  "…"\n}\n',
         {"brand_new_test:brand_new_test"},
         set(),
     ),
