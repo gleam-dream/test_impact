@@ -45,7 +45,11 @@ write_report(Path, {Full, Reason, Ran, Skipped}) ->
             <<"full_run_reason">> => Reason,
             <<"ran">> => [#{<<"test">> => I, <<"reason">> => R, <<"outcome">> => O} || {I, R, O} <- Ran],
             <<"skipped">> => Skipped},
-    case filelib:ensure_dir(Path) of
+    %% The json module arrived in OTP 27; an older VM runs every test and
+    %% says that the report was not saved.
+    JsonAvailable = code:ensure_loaded(json) =:= {module, json},
+    case JsonAvailable andalso filelib:ensure_dir(Path) of
+        false -> {error, <<"writing it needs OTP 27 or later">>};
         ok ->
             case file:write_file(Path, json:encode(Doc)) of
                 ok -> {ok, nil};
