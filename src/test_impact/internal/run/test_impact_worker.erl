@@ -87,7 +87,7 @@ result({_, Ref}, K, Id, Modules, Counters, Crash) ->
     %% answered for is failed here, with the crash that cut the run short.
     Outcome = receive {test_impact_outcome, Ref, K, O} -> O
               after 0 ->
-                  io:format("~nFAIL ~s~n~s", [Id, no_outcome(Crash)]),
+                  io:format("~nFAIL ~ts~n~ts", [Id, no_outcome(Crash)]),
                   failed
               end,
     {Id, Outcome, Entered}.
@@ -193,7 +193,7 @@ finish(K, St = #st{to = {Parent, Ref}, ids = Ids, failures = Fs}) ->
             io:put_chars("."),
             Parent ! {test_impact_outcome, Ref, K, passed};
         {ok, Texts} ->
-            io:format("~nFAIL ~s~n~s", [maps:get(K, Ids), lists:reverse(Texts)]),
+            io:format("~nFAIL ~ts~n~ts", [maps:get(K, Ids), lists:reverse(Texts)]),
             Parent ! {test_impact_outcome, Ref, K, failed}
     end,
     St#st{failures = maps:remove(K, Fs), began = maps:remove(K, St#st.began)}.
