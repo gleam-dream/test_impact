@@ -1,64 +1,137 @@
 # test_impact
 
-Run only the Gleam tests a change can reach, and leave the full suite to run on
-merge.
+Run only the Gleam tests your change can reach.
 
-test_impact records which functions each test entered, using the BEAM's JIT
-function counters, and fingerprints the compiled code of every function. On the
-next run it compares the fingerprints with the current build and runs only the
-tests that entered a function whose code changed, plus new and failing tests.
+```console
+$ gleam run -m test_impact
+test_impact: running 3 of 18 tests
+  passed  calc_test:double_test  (entered changed calc:double/1)
+  passed  calc_test:bounded_test  (entered changed calc:bounded_double/1)
+  passed  helper_test:fixture_test  (entered changed calc:double/1)
+test_impact: 3 passed, 0 failed, 15 skipped (they entered no changed function); report in .test_impact/report.json
+```
 
-It is an accelerator for pull requests, not a gate. A test that depends on state
-another test left behind, on a file read at runtime, on an environment variable
-or on a program outside the BEAM can be skipped; the full run on merge catches
-it.
+It's an accelerator: fast feedback while you work and on pull requests. It
+doesn't replace `gleam test`, which still runs the whole suite before a merge.
+
+## How it works
+
+1. **Record.** test_impact runs each test with the BEAM's JIT function counters
+   switched on, and saves which functions the test entered. This is the
+   _map_, in `.test_impact/map`.
+2. **Fingerprint.** It hashes the compiled code of every function in the
+   build, dependencies included. Line numbers and compiler-generated names are
+   left out, so moving code or editing a comment changes nothing.
+3. **Select.** On the next run it compares the fingerprints with the ones in
+   the map. A test runs when it:
+   - entered a function whose code changed or that no longer exists,
+   - is new, or
+   - didn't pass last time.
+
+   Every other test is skipped.
+
+4. **Refresh.** After the run, the map holds the new fingerprints and the
+   functions each test that ran entered.
+
+It runs every test instead of selecting when:
+
+- there's no map yet,
+- the OTP or ERTS version, or an application's start configuration, changed,
+- the VM has no function counters (OTP before 27, or no JIT), or
+- you pass `--full`.
+
+### What it can miss
+
+Selection only sees code a test entered. It can skip a test that depends on
+something other than code:
+
+- a file read at runtime, such as a fixture under `priv/`;
+- an environment variable;
+- state another test left behind, such as rows in a database;
+- a program outside the BEAM.
+
+That's the price of speed, and the full `gleam test` before merge catches it.
+When you know a test depends on one of these, name it with `--include`.
 
 ## Requirements
 
-- The Erlang target, on OTP 27 or later with the JIT. Elsewhere every test runs.
+- The Erlang target, on OTP 27 or later with the JIT. On anything else every
+  test runs and no map is recorded.
 - Tests laid out for gleeunit: modules under `test/`, test functions ending in
   `_test`, EUnit generators ending in `_test_`.
 
 ## Install
 
+Add it to the dev dependencies in `gleam.toml`, and keep its data out of Git:
+
+```toml
+[dev_dependencies]
+test_impact = { git = "https://github.com/gleam-dream/test_impact", ref = "main" }
+```
+
 ```sh
-gleam add --dev test_impact
 echo .test_impact/ >> .gitignore
 ```
 
-## Use
+Once it's on Hex, `gleam add --dev test_impact` will do instead.
+
+## Local development
+
+Run it wherever you run `gleam test`: the same shell, environment variables
+and services, such as a database.
 
 ```sh
-gleam run -m test_impact                        # the tests the change can reach
-gleam run -m test_impact -- --full              # every test; rebuilds the map
-gleam run -m test_impact -- --include my_test   # also run a module or a test
-gleam run -m test_impact -- why my_test:a_test  # why a test would run
+gleam run -m test_impact                          # the tests your change can reach
+gleam run -m test_impact -- --full                # every test; rebuilds the map
+gleam run -m test_impact -- --include user_test   # also run a whole module
+gleam run -m test_impact -- --include user_test:create_test   # or one test
+gleam run -m test_impact -- why user_test:create_test         # would it run, and why?
 ```
 
-Run it where you run `gleam test`: the same shell, environment variables and
-services. The first run has no map and runs everything. Every run ends with the
-tests it ran and why, and writes the same to `.test_impact/report.json`.
+A typical loop:
 
-A coding agent can read the report and add with `--include` the tests it
-suspects the selection cannot see: one that reads rows another test wrote, a
-data file, an environment variable.
+1. The first run has no map, so it runs everything and records one.
+2. Edit code, then run `gleam run -m test_impact`. Only the tests that reach
+   your edit run.
+3. A failing test keeps running on every pass until it passes, even if you
+   don't touch its code again.
 
-## In CI
+Each run compares against the map from the **previous run**, not against
+`main`. Once a selection has run your edit, it counts as seen, and the next run
+skips those tests unless you edit again. To check everything before you push,
+run `--full`, or plain `gleam test`.
 
-Keep `gleam test` as the check that gates a merge, in the merge queue or as the
-required check. On the main branch, refresh the map with a full run and keep
-it; on pull requests, run the selection from the newest map of main for fast
-feedback. With GitHub Actions:
+If the map ever seems wrong, delete `.test_impact/` and the next run starts
+from scratch.
+
+Every run also writes `.test_impact/report.json`: each test that ran with its
+reason and outcome, and every test it skipped. A coding agent can read it and
+add with `--include` any test it suspects selection can't see.
+
+Exit codes: `0` when every test that ran passed, `1` when one failed, `2` when
+test_impact itself couldn't run, such as a bad argument or a build error.
+
+## CI
+
+The pattern is: select on pull requests, gate merges on the full suite.
+
+| When           | Run                                  | Why                                        |
+| -------------- | ------------------------------------ | ------------------------------------------ |
+| Pull request   | `gleam run -m test_impact`           | Fast feedback from the newest `main` map   |
+| Before merge   | `gleam test`                         | The gate: the whole suite, as usual        |
+| Push to `main` | `gleam run -m test_impact -- --full` | Records the map the next pull requests use |
+
+With GitHub Actions, after your usual checkout and Gleam setup steps:
 
 ```yaml
-# On push to main
+# Job on push to main: record the map and cache it.
 - run: gleam run -m test_impact -- --full
 - uses: actions/cache/save@v4
   with:
     path: .test_impact/map
     key: test-impact-${{ github.sha }}
 
-# On pull requests
+# Job on pull requests: restore the newest map from main, then select.
 - uses: actions/cache/restore@v4
   with:
     path: .test_impact/map
@@ -67,15 +140,27 @@ feedback. With GitHub Actions:
 - run: gleam run -m test_impact
 ```
 
-A pull request can read caches saved on the default branch, and the key prefix
-restores the newest. The map is not tied to a commit: an older one only selects
-more, because everything that changed since it was recorded counts as changed.
+Keep the `gleam test` job as the required check, or run it in the merge queue.
 
-A full run reruns nothing, but it still runs each test alone, in an order of
-its own. A test that passes only after another one, or only alone, can pass
-there and fail under `gleam test`, which is why `gleam test` stays the gate.
+Notes:
+
+- A pull request can read caches saved on the default branch, and the
+  `test-impact-` prefix restores the newest one.
+- An older map is safe: everything that changed since it was recorded counts
+  as changed, so it only selects more tests.
+- No map, such as on a new repository or after the cache expired, means every
+  test runs. That's slower, but still correct.
+- The `--full` job on `main` doesn't gate anything, so it can run alongside
+  your other jobs.
+
+### Why `gleam test` stays the gate
+
+test_impact runs each test on its own and in its own order. A test that only
+passes after another one, or only fails when run with others, can behave
+differently under `gleam test`. Keeping `gleam test` as the gate also covers
+everything in [What it can miss](#what-it-can-miss).
 
 ## Design
 
-The design, with its invariants and the misses it accepts, is in
+The design, with its rules and the misses it accepts, is in
 [`docs/design/`](docs/design/design.typ).
