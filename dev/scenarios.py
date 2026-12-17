@@ -218,10 +218,12 @@ def check(name, project, map_copy, env, expected, misses):
     return not problems
 
 
-def check_shards(project, map_copy):
+def check_shards(project, map_copy, merged):
     """Two shards of a full run and of a selection: together they run each
-    test once, each module in one shard, and neither writes the map."""
+    test once, each module in one shard. A selection's shards write no map; a
+    full run's shards each write a part, merged into `merged`."""
     problems = []
+    parts = []
     map_path = os.path.join(project, ".test_impact", "map")
     for name, args in [
         ("full run", ["--full"]),
@@ -240,8 +242,15 @@ def check_shards(project, map_copy):
             if result.returncode != 0:
                 problems.append(f"{name} shard {k}/2 exited {result.returncode}")
             with open(map_path, "rb") as f:
-                if f.read() != before:
-                    problems.append(f"{name} shard {k}/2 wrote the map")
+                wrote = f.read() != before
+            if name == "selection" and wrote:
+                problems.append(f"{name} shard {k}/2 wrote the map")
+            if name == "full run":
+                if not wrote:
+                    problems.append(f"{name} shard {k}/2 wrote no part")
+                part = os.path.join(os.path.dirname(map_copy), f"part-{k}")
+                shutil.copy(map_path, part)
+                parts.append(part)
         (one, one_else), (two, two_else) = runs
         if one & two:
             problems.append(f"{name}: both shards ran {sorted(one & two)}")
@@ -255,6 +264,26 @@ def check_shards(project, map_copy):
             problems.append(
                 f"{name}: modules split {sorted(modules_one & modules_two)}"
             )
+    result = gleam_run(project, ["merge", *parts], {})
+    if result.returncode != 0:
+        problems.append(f"merge exited {result.returncode}: {result.stderr}")
+    else:
+        shutil.copy(map_path, merged)
+    # A part recorded from another build does not merge.
+    _, path, old, new, _, _ = SCENARIOS[0]
+    revert = edit(project, path, old, new)
+    try:
+        gleam_run(project, ["--full", "--shard", "2/2"], {})
+        other = os.path.join(os.path.dirname(map_copy), "part-other")
+        shutil.copy(map_path, other)
+    finally:
+        revert()
+    refused = gleam_run(project, ["merge", parts[0], other], {})
+    if refused.returncode != 2 or "different builds" not in refused.stderr:
+        problems.append(
+            f"merging parts of two builds exited {refused.returncode}: "
+            + refused.stderr
+        )
     print(f"{'ok  ' if not problems else 'FAIL'} two shards: each test once")
     for p in problems:
         print(f"       {p}")
@@ -312,7 +341,17 @@ def main():
                 revert()
         name, env, expected, misses = ENV_SCENARIO
         ok &= check(name, project, map_copy, env, expected, misses)
-        ok &= check_shards(project, map_copy)
+        merged = os.path.join(scratch, "merged-map")
+        ok &= check_shards(project, map_copy, merged)
+        # The merged map selects as the map of one unsharded full run does.
+        for name, path, old, new, expected, misses in SCENARIOS:
+            revert = edit(project, path, old, new)
+            try:
+                ok &= check(
+                    name + " (merged map)", project, merged, {}, expected, misses
+                )
+            finally:
+                revert()
         sys.exit(0 if ok else 1)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

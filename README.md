@@ -197,9 +197,50 @@ With no map saved, the key is `none`, nothing is restored, and every shard
 splits the whole suite the same way.
 
 A test module's tests stay together on one runner, in their order. The split
-balances the number of tests, not their run time. A shard writes no map,
-because the other shards ran part of the selection, so record the map with an
-unsharded `--full` run.
+balances the number of tests, not their run time. A shard of a selection
+writes no map, because the other shards ran part of the selection.
+
+### Recording the map across runners
+
+When the `--full` run on `main` is too slow for one runner, split it the same
+way. Each shard of `--full` writes the map of its own tests, and a last job
+merges the parts:
+
+```yaml
+jobs:
+  map-part:
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      # ... your usual checkout and Gleam setup steps, then:
+      - run: gleam run -m test_impact -- --full --shard ${{ matrix.shard }}/4
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && hashFiles('.test_impact/map') != '' }}
+        with:
+          name: test-impact-map-${{ matrix.shard }}
+          path: .test_impact/map
+          include-hidden-files: true
+
+  map:
+    needs: map-part
+    if: ${{ !cancelled() }}
+    steps:
+      # ... your usual checkout and Gleam setup steps, then:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test-impact-map-*
+          path: parts
+      - run: gleam run -m test_impact -- merge parts/*/map
+      - uses: actions/cache/save@v4
+        with:
+          path: .test_impact/map
+          key: test-impact-${{ github.sha }}
+```
+
+`merge` refuses parts recorded from different builds. A part that is missing,
+because its runner failed, leaves its tests out of the map; the next pull
+requests count them as new and run them.
 
 ### Why `gleam test` stays the gate
 

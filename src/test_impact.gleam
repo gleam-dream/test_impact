@@ -5,6 +5,7 @@
 ////     gleam run -m test_impact -- --include ID # also run a test or module
 ////     gleam run -m test_impact -- --shard 2/4  # this runner's share of them
 ////     gleam run -m test_impact -- why ID       # why a test would run
+////     gleam run -m test_impact -- merge PART.. # combine the shards' maps
 ////
 //// The map lives in `.test_impact/map` and the last run's report in
 //// `.test_impact/report.json`.
@@ -37,6 +38,7 @@ const report_path = ".test_impact/report.json"
 type Command {
   Run(full: Bool, include: List(String), shard: Option(Shard))
   Why(test_id: String)
+  Merge(parts: List(String))
 }
 
 /// Shard `index`, from 1, of `count`.
@@ -47,6 +49,7 @@ type Shard {
 pub fn main() -> Nil {
   case parse(arguments(), Run(full: False, include: [], shard: None)) {
     Error(message) -> fail(message)
+    Ok(Merge(parts)) -> merge(parts)
     Ok(command) ->
       case project_name(), build() {
         Error(Nil), _ -> fail("no project name in gleam.toml")
@@ -69,6 +72,11 @@ fn parse(arguments: List(String), command: Command) -> Result(Command, String) {
           Error("--shard takes K/N with 1 <= K <= N, such as 2/4; got " <> text)
       }
     ["why", id], Run(full: False, include: [], shard: None) -> Ok(Why(id))
+    ["merge", ..parts], Run(full: False, include: [], shard: None) ->
+      case parts {
+        [] -> Error("merge takes the maps to combine")
+        _ -> Ok(Merge(parts))
+      }
     [other, ..], _ -> Error("unexpected argument: " <> other)
   }
 }
@@ -96,6 +104,7 @@ fn execute(project: String, command: Command) -> Nil {
   let map = store.read(map_path)
   case command {
     Why(id) -> explain(map, build, discovered, counters, id)
+    Merge(parts) -> merge(parts)
     Run(full:, include:, shard:) ->
       case resolve(include, discovered) {
         Error(name) -> fail("no test or test module named " <> name)
@@ -197,15 +206,23 @@ fn run(
   {
     Error(message) -> fail(message)
     Ok(results) -> {
-      // A shard's map would take the build's fingerprints for tests that
-      // only the other shards ran.
-      case counters && option.is_none(shard) {
-        True ->
+      // The map takes the build's fingerprints whole. A shard of a
+      // selection writes none: the other shards ran some of the tests that
+      // entered a changed function. A shard of a run of every test writes
+      // its own tests only, a part for `merge`; any other test it leaves out
+      // counts as new.
+      let previous = case shard, plan {
+        None, _ -> Ok(map)
+        Some(_), RunAll(..) -> Ok(None)
+        Some(_), RunSome(..) -> Error(Nil)
+      }
+      case counters, previous {
+        True, Ok(previous) ->
           case
             store.write(
               map_path,
               test_map.refresh(
-                map,
+                previous,
                 build.environment,
                 build.fingerprints,
                 discovered,
@@ -217,7 +234,7 @@ fn run(
             Error(why) ->
               io.println_error("test_impact: map not saved: " <> why)
           }
-        False -> Nil
+        _, _ -> Nil
       }
       report(plan, to_run, skipped, elsewhere, results)
     }
@@ -286,6 +303,44 @@ fn report(
   case failed {
     [] -> Nil
     _ -> halt(1)
+  }
+}
+
+/// Combines the maps the shards of one run of every test wrote into the map.
+fn merge(paths: List(String)) -> Nil {
+  let parts =
+    list.try_map(paths, fn(path) {
+      case store.read(path) {
+        Some(part) -> Ok(part)
+        None -> Error(path <> " is not a test_impact map of this version")
+      }
+    })
+  let merged =
+    result.try(parts, fn(parts) {
+      test_map.merge(parts)
+      |> result.map_error(fn(error) {
+        case error {
+          test_map.OtherBuild -> "the parts were recorded from different builds"
+          test_map.TestInTwo(id) -> id <> " is in more than one part"
+          test_map.NothingToMerge -> "merge takes the maps to combine"
+        }
+      })
+    })
+  case merged {
+    Error(message) -> fail(message)
+    Ok(map) ->
+      case store.write(map_path, map) {
+        Error(why) -> fail("map not saved: " <> why)
+        Ok(Nil) ->
+          io.println(
+            "test_impact: merged "
+            <> int.to_string(list.length(paths))
+            <> " parts, "
+            <> int.to_string(dict.size(map.tests))
+            <> " tests, into "
+            <> map_path,
+          )
+      }
   }
 }
 

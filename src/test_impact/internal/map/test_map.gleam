@@ -4,6 +4,7 @@
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 
 /// A function, named `module:function/arity`. Each module also has the key
 /// `module:$module/0`, which stands for its attributes.
@@ -69,4 +70,47 @@ pub fn refresh(
       )
     })
   TestMap(environment:, fingerprints:, tests:)
+}
+
+/// Why maps cannot be merged.
+pub type MergeError {
+  /// The maps were recorded from different builds or runtimes.
+  OtherBuild
+  /// A test is in more than one map.
+  TestInTwo(TestId)
+  NothingToMerge
+}
+
+/// One map holding the tests of all `parts`, which must come from the same
+/// build: the same environment and the same fingerprints. The shards of one
+/// run of every test each record such a part, of only their own tests.
+pub fn merge(parts: List(TestMap)) -> Result(TestMap, MergeError) {
+  case parts {
+    [] -> Error(NothingToMerge)
+    [first, ..rest] ->
+      list.try_fold(rest, first, fn(merged, part) {
+        use <- guard_same_build(merged, part)
+        use tests <- result.map(
+          dict.to_list(part.tests)
+          |> list.try_fold(merged.tests, fn(tests, pair) {
+            case dict.has_key(tests, pair.0) {
+              True -> Error(TestInTwo(pair.0))
+              False -> Ok(dict.insert(tests, pair.0, pair.1))
+            }
+          }),
+        )
+        TestMap(..merged, tests:)
+      })
+  }
+}
+
+fn guard_same_build(
+  a: TestMap,
+  b: TestMap,
+  next: fn() -> Result(TestMap, MergeError),
+) -> Result(TestMap, MergeError) {
+  case a.environment == b.environment && a.fingerprints == b.fingerprints {
+    True -> next()
+    False -> Error(OtherBuild)
+  }
 }

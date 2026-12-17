@@ -112,7 +112,10 @@
 
     *Merge.* The merge queue, or the required check, runs `gleam test`, which
     stays the gate. On main, `gleam run -m test_impact -- --full` runs every
-    test and writes a fresh map for the next pull requests.
+    test and writes a fresh map for the next pull requests. When that run is
+    too slow for one runner, each runner runs its shard of every test and
+    writes the map of its own tests, and a last step merges the parts into
+    the map.
   ])
 
   #section(title: "Units", lead: "Five parts: the command, the runner, fingerprints, the map and selection.", body: [
@@ -130,6 +133,7 @@
         [Run one shard of N: the same selection, or every test, of which
           this run takes its share.],
         [Explain why one test would run or be skipped.],
+        [Merge the maps that the shards of one run of every test wrote.],
       ),
       invariants: (
         [Exits with failure when any test that ran failed, and only then.],
@@ -137,14 +141,16 @@
           machine-readable report names every test that ran, with its reason
           and outcome, and every test it skipped. A full run lists only its
           failures as text.],
-        [A shard writes no map. The map takes the build's fingerprints
-          whole, which is sound only when every test that entered a changed
-          function ran, and the other shards ran some of them. Its report
-          names the tests it left to the other shards.],
+        [A shard of a selection writes no map. The map takes the build's
+          fingerprints whole, which is sound only when every test that
+          entered a changed function ran, and the other shards ran some of
+          them. A shard of a run of every test writes the map of its own
+          tests only, a part to merge; a test it leaves out counts as new.
+          A shard's report names the tests it left to the other shards.],
       ),
       side-effects: (
-        [Writes the map through the map unit, except in a shard. Nothing else
-          outside the build directory.],
+        [Writes the map through the map unit, except in a shard of a
+          selection. Nothing else outside the build directory.],
       ),
       verification: [`sh dev/test` runs the scenario suite against the
         command.],
@@ -220,17 +226,21 @@
       interface: (
         [Read the map, or answer that there is none usable.],
         [Replace the entries of the tests that just ran, keeping the rest.],
+        [Merge maps recorded from the same build, each holding other tests.],
       ),
       invariants: (
         [An entry is replaced only by a newer run of the same test.],
         [A map written by another OTP or ERTS release, or another format
           version, is treated as absent.],
+        [Maps merge only when they share the environment and every
+          fingerprint, and no test is in two of them; otherwise the merge is
+          refused.],
       ),
       side-effects: (
         [Writes `.test_impact/` at the project root. A failed write leaves the
           previous map in place.],
       ),
-      verification: [Round-trip and refresh tests.],
+      verification: [Round-trip, refresh and merge tests.],
       paths: ("src/test_impact/internal/map",),
     )
 
