@@ -155,18 +155,46 @@ Notes:
 ### Splitting a selection across runners
 
 When the selection is too slow for one runner, run it as a matrix with
-`--shard K/N`. Every runner restores the same map, computes the same
-selection, and runs only its share, so together they run each selected test
-once:
+`--shard K/N`. Every runner must restore the same map: then each computes the
+same selection and runs only its share, so together they run each selected
+test once. A prefix restore takes the newest map, which can change between
+runners if `main` saves one meanwhile, so pick the key once and restore that
+exact key on every runner:
 
 ```yaml
-strategy:
-  matrix:
-    shard: [1, 2, 3, 4]
-steps:
-  # ... restore the map as above, then:
-  - run: gleam run -m test_impact -- --shard ${{ matrix.shard }}/4
+jobs:
+  map-key:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      key: ${{ steps.newest.outputs.key }}
+    steps:
+      - id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          key=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=test-impact-&ref=refs/heads/$DEFAULT_BRANCH&sort=created_at&direction=desc" \
+            --jq '.actions_caches[0].key // "none"')
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+  impact:
+    needs: map-key
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      # ... your usual checkout and Gleam setup steps, then:
+      - uses: actions/cache/restore@v4
+        with:
+          path: .test_impact/map
+          key: ${{ needs.map-key.outputs.key }}
+      - run: gleam run -m test_impact -- --shard ${{ matrix.shard }}/4
 ```
+
+With no map saved, the key is `none`, nothing is restored, and every shard
+splits the whole suite the same way.
 
 A test module's tests stay together on one runner, in their order. The split
 balances the number of tests, not their run time. A shard writes no map,
