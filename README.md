@@ -181,6 +181,7 @@ jobs:
 
   impact:
     needs: map-key
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         shard: [1, 2, 3, 4]
@@ -209,6 +210,7 @@ merges the parts:
 ```yaml
 jobs:
   map-part:
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         shard: [1, 2, 3, 4]
@@ -225,6 +227,7 @@ jobs:
   map:
     needs: map-part
     if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
     steps:
       # ... your usual checkout and Gleam setup steps, then:
       - uses: actions/download-artifact@v4
