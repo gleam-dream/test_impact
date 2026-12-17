@@ -102,6 +102,10 @@
     it ran and why, and what it skipped. A test that fails is run once more on
     its own before it is reported.
 
+    A project whose selection is too slow for one runner splits it across
+    several: each runner computes the same selection and runs only its
+    shard.
+
     *Agent at work.* A coding agent reads the output, sees that its change
     touched a database query or a shared table, and adds the tests it suspects
     by name. It knows the merge run catches what it misses.
@@ -123,6 +127,8 @@
         [Run the selected tests, refreshing the map for those that ran.],
         [Run every test and rebuild the map.],
         [Add tests by name to a selection.],
+        [Run one shard of N: the same selection, or every test, of which
+          this run takes its share.],
         [Explain why one test would run or be skipped.],
       ),
       invariants: (
@@ -131,10 +137,14 @@
           machine-readable report names every test that ran, with its reason
           and outcome, and every test it skipped. A full run lists only its
           failures as text.],
+        [A shard writes no map. The map takes the build's fingerprints
+          whole, which is sound only when every test that entered a changed
+          function ran, and the other shards ran some of them. Its report
+          names the tests it left to the other shards.],
       ),
       side-effects: (
-        [Writes the map through the map unit. Nothing else outside the build
-          directory.],
+        [Writes the map through the map unit, except in a shard. Nothing else
+          outside the build directory.],
       ),
       verification: [`sh dev/test` runs the scenario suite against the
         command.],
@@ -231,11 +241,17 @@
         fingerprints, and why.],
       interface: (
         [Answer the tests to run, each with its reason, and the tests skipped.],
+        [Split the tests to run into N shards.],
       ),
       invariants: (
         [A test runs when it is new, was not passing, or entered a function
           whose fingerprint changed or that no longer exists.],
         [Every test runs when the map is absent or the environment changed.],
+        [The N shards of one list of tests together hold each test exactly
+          once. A test module's tests stay together in one shard, in their
+          order, because a test can rely on what an earlier one in its
+          module left. The split depends only on the list, so every runner
+          given the same map and build computes the same shards.],
       ),
       side-effects: (),
       verification: [`python3 dev/scenarios.py` applies one kind of change

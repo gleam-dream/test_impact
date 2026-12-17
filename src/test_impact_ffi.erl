@@ -40,11 +40,12 @@ project_name() ->
     end.
 
 %% Report: {Full :: bool, Reason :: binary, Ran :: [{Id, Reason, Outcome}], Skipped :: [Id]}
-write_report(Path, {Full, Reason, Ran, Skipped}) ->
+write_report(Path, {Full, Reason, Ran, Skipped, Elsewhere}) ->
     Doc = #{<<"full_run">> => Full,
             <<"full_run_reason">> => Reason,
             <<"ran">> => [#{<<"test">> => I, <<"reason">> => R, <<"outcome">> => O} || {I, R, O} <- Ran],
-            <<"skipped">> => Skipped},
+            <<"skipped">> => Skipped,
+            <<"other_shards">> => Elsewhere},
     %% The json module arrived in OTP 27; an older VM runs every test and
     %% says that the report was not saved.
     JsonAvailable = code:ensure_loaded(json) =:= {module, json},

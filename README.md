@@ -103,7 +103,8 @@ If the map ever seems wrong, delete `.test_impact/` and the next run starts
 from scratch.
 
 Every run also writes `.test_impact/report.json`: each test that ran with its
-reason and outcome, and every test it skipped. A coding agent can read it and
+reason and outcome, every test it skipped, and, in a shard, the tests left to
+the other shards. A coding agent can read it and
 add with `--include` any test it suspects selection can't see.
 
 Exit codes: `0` when every test that ran passed, `1` when one failed, `2` when
@@ -150,6 +151,27 @@ Notes:
   test runs. That's slower, but still correct.
 - The `--full` job on `main` doesn't gate anything, so it can run alongside
   your other jobs.
+
+### Splitting a selection across runners
+
+When the selection is too slow for one runner, run it as a matrix with
+`--shard K/N`. Every runner restores the same map, computes the same
+selection, and runs only its share, so together they run each selected test
+once:
+
+```yaml
+strategy:
+  matrix:
+    shard: [1, 2, 3, 4]
+steps:
+  # ... restore the map as above, then:
+  - run: gleam run -m test_impact -- --shard ${{ matrix.shard }}/4
+```
+
+A test module's tests stay together on one runner, in their order. The split
+balances the number of tests, not their run time. A shard writes no map,
+because the other shards ran part of the selection, so record the map with an
+unsharded `--full` run.
 
 ### Why `gleam test` stays the gate
 

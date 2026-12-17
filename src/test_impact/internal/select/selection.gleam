@@ -2,9 +2,12 @@
 //// discovered tests in, a plan out.
 
 import gleam/dict.{type Dict}
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleam/result
+import gleam/set
 import gleam/string
 import test_impact/internal/map/test_map.{
   type Entry, type Environment, type FunctionKey, type TestId, type TestMap,
@@ -93,6 +96,68 @@ pub fn reason(
             }
           })
       }
+  }
+}
+
+/// The tests of shard `index` (from 1) of `count`, in their order in `tests`.
+///
+/// A test module's tests stay together in one shard, since a test can rely on
+/// what an earlier one in its module left. The largest modules are placed
+/// first, each on the shard holding the fewest tests so far, the lowest
+/// numbered on a tie. The split depends only on `tests`, so every runner with
+/// the same map and build computes the same shards.
+pub fn shard(tests: List(TestId), index: Int, count: Int) -> List(TestId) {
+  let sizes =
+    list.fold(tests, dict.new(), fn(sizes, id) {
+      dict.upsert(sizes, module(id), fn(n) { option.unwrap(n, 0) + 1 })
+    })
+  let loads = dict.from_list(list.map(numbers(1, count), fn(k) { #(k, 0) }))
+  let #(mine, _) =
+    dict.to_list(sizes)
+    |> list.sort(fn(a, b) {
+      case int.compare(b.1, a.1) {
+        order.Eq -> string.compare(a.0, b.0)
+        other -> other
+      }
+    })
+    |> list.fold(#(set.new(), loads), fn(acc, group) {
+      let #(mine, loads) = acc
+      let #(module, size) = group
+      let target = lightest(loads)
+      let mine = case target == index {
+        True -> set.insert(mine, module)
+        False -> mine
+      }
+      #(mine, dict.upsert(loads, target, fn(n) { option.unwrap(n, 0) + size }))
+    })
+  list.filter(tests, fn(id) { set.contains(mine, module(id)) })
+}
+
+/// The numbers from `from` to `to`, both included.
+fn numbers(from: Int, to: Int) -> List(Int) {
+  case from > to {
+    True -> []
+    False -> [from, ..numbers(from + 1, to)]
+  }
+}
+
+fn lightest(loads: Dict(Int, Int)) -> Int {
+  dict.to_list(loads)
+  |> list.sort(fn(a, b) {
+    case int.compare(a.1, b.1) {
+      order.Eq -> int.compare(a.0, b.0)
+      other -> other
+    }
+  })
+  |> list.first
+  |> result.map(fn(pair) { pair.0 })
+  |> result.unwrap(1)
+}
+
+fn module(id: TestId) -> String {
+  case string.split_once(id, ":") {
+    Ok(#(module, _)) -> module
+    Error(Nil) -> id
   }
 }
 
