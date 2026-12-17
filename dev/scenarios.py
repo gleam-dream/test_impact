@@ -218,6 +218,49 @@ def check(name, project, map_copy, env, expected, misses):
     return not problems
 
 
+def check_shards(project, map_copy):
+    """Two shards of a full run and of a selection: together they run each
+    test once, each module in one shard, and neither writes the map."""
+    problems = []
+    map_path = os.path.join(project, ".test_impact", "map")
+    for name, args in [
+        ("full run", ["--full"]),
+        ("selection", ["--include", "calc_test", "--include", "scenario_test"]),
+    ]:
+        shutil.copy(map_copy, map_path)
+        with open(map_path, "rb") as f:
+            before = f.read()
+        runs = []
+        for k in (1, 2):
+            result = gleam_run(project, [*args, "--shard", f"{k}/2"], {})
+            with open(os.path.join(project, ".test_impact", "report.json")) as f:
+                doc = json.load(f)
+            ran = [r["test"] for r in doc["ran"]]
+            runs.append((set(ran), set(doc["other_shards"])))
+            if result.returncode != 0:
+                problems.append(f"{name} shard {k}/2 exited {result.returncode}")
+            with open(map_path, "rb") as f:
+                if f.read() != before:
+                    problems.append(f"{name} shard {k}/2 wrote the map")
+        (one, one_else), (two, two_else) = runs
+        if one & two:
+            problems.append(f"{name}: both shards ran {sorted(one & two)}")
+        if one_else != two or two_else != one:
+            problems.append(f"{name}: other_shards does not name the other shard")
+        if not one or not two:
+            problems.append(f"{name}: a shard ran nothing")
+        modules_one = {t.split(":")[0] for t in one}
+        modules_two = {t.split(":")[0] for t in two}
+        if modules_one & modules_two:
+            problems.append(
+                f"{name}: modules split {sorted(modules_one & modules_two)}"
+            )
+    print(f"{'ok  ' if not problems else 'FAIL'} two shards: each test once")
+    for p in problems:
+        print(f"       {p}")
+    return not problems
+
+
 def edit(project, path, old, new):
     full = os.path.normpath(os.path.join(project, path))
     if old is None:
@@ -269,6 +312,7 @@ def main():
                 revert()
         name, env, expected, misses = ENV_SCENARIO
         ok &= check(name, project, map_copy, env, expected, misses)
+        ok &= check_shards(project, map_copy)
         sys.exit(0 if ok else 1)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

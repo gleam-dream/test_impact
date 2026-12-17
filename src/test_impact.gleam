@@ -3,6 +3,7 @@
 ////     gleam run -m test_impact                 # the selected tests
 ////     gleam run -m test_impact -- --full       # every test; rebuilds the map
 ////     gleam run -m test_impact -- --include ID # also run a test or module
+////     gleam run -m test_impact -- --shard 2/4  # this runner's share of them
 ////     gleam run -m test_impact -- why ID       # why a test would run
 ////
 //// The map lives in `.test_impact/map` and the last run's report in
@@ -14,6 +15,8 @@ import gleam/int
 import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/set
 import gleam/string
 import test_impact/internal/build/fingerprint
 import test_impact/internal/map/store
@@ -32,12 +35,17 @@ const map_path = ".test_impact/map"
 const report_path = ".test_impact/report.json"
 
 type Command {
-  Run(full: Bool, include: List(String))
+  Run(full: Bool, include: List(String), shard: Option(Shard))
   Why(test_id: String)
 }
 
+/// Shard `index`, from 1, of `count`.
+type Shard {
+  Shard(index: Int, count: Int)
+}
+
 pub fn main() -> Nil {
-  case parse(arguments(), Run(full: False, include: [])) {
+  case parse(arguments(), Run(full: False, include: [], shard: None)) {
     Error(message) -> fail(message)
     Ok(command) ->
       case project_name(), build() {
@@ -51,12 +59,27 @@ pub fn main() -> Nil {
 fn parse(arguments: List(String), command: Command) -> Result(Command, String) {
   case arguments, command {
     [], _ -> Ok(command)
-    ["--full", ..rest], Run(include:, ..) ->
-      parse(rest, Run(full: True, include:))
-    ["--include", name, ..rest], Run(full:, include:) ->
-      parse(rest, Run(full:, include: [name, ..include]))
-    ["why", id], Run(full: False, include: []) -> Ok(Why(id))
+    ["--full", ..rest], Run(..) as run -> parse(rest, Run(..run, full: True))
+    ["--include", name, ..rest], Run(include:, ..) as run ->
+      parse(rest, Run(..run, include: [name, ..include]))
+    ["--shard", text, ..rest], Run(..) as run ->
+      case parse_shard(text) {
+        Ok(shard) -> parse(rest, Run(..run, shard: Some(shard)))
+        Error(Nil) ->
+          Error("--shard takes K/N with 1 <= K <= N, such as 2/4; got " <> text)
+      }
+    ["why", id], Run(full: False, include: [], shard: None) -> Ok(Why(id))
     [other, ..], _ -> Error("unexpected argument: " <> other)
+  }
+}
+
+fn parse_shard(text: String) -> Result(Shard, Nil) {
+  use #(index, count) <- result.try(string.split_once(text, "/"))
+  use index <- result.try(int.parse(index))
+  use count <- result.try(int.parse(count))
+  case 1 <= index && index <= count {
+    True -> Ok(Shard(index:, count:))
+    False -> Error(Nil)
   }
 }
 
@@ -73,7 +96,7 @@ fn execute(project: String, command: Command) -> Nil {
   let map = store.read(map_path)
   case command {
     Why(id) -> explain(map, build, discovered, counters, id)
-    Run(full:, include:) ->
+    Run(full:, include:, shard:) ->
       case resolve(include, discovered) {
         Error(name) -> fail("no test or test module named " <> name)
         Ok(named) -> {
@@ -82,7 +105,7 @@ fn execute(project: String, command: Command) -> Nil {
             False, False -> RunAll(NoCounters)
             False, True -> selection.plan(map, build, discovered, named)
           }
-          run(project, plan, discovered, counters, map, build)
+          run(project, plan, shard, discovered, counters, map, build)
         }
       }
   }
@@ -108,26 +131,57 @@ fn resolve(
 fn run(
   project: String,
   plan: Plan,
+  shard: Option(Shard),
   discovered: List(TestId),
   counters: Bool,
   map: Option(TestMap),
   build: selection.Build,
 ) -> Nil {
-  let #(to_run, skipped) = case plan {
-    RunAll(because) -> {
-      io.println("test_impact: running every test: " <> full_reason(because))
-      #(list.map(discovered, fn(id) { #(id, None) }), [])
+  let #(planned, skipped) = case plan {
+    RunAll(..) -> #(list.map(discovered, fn(id) { #(id, None) }), [])
+    RunSome(run:, skipped:) -> #(
+      list.map(run, fn(pair) { #(pair.0, Some(pair.1)) }),
+      skipped,
+    )
+  }
+  let #(to_run, elsewhere) = case shard {
+    None -> #(planned, [])
+    Some(Shard(index:, count:)) -> {
+      let mine =
+        selection.shard(list.map(planned, fn(p) { p.0 }), index, count)
+        |> set.from_list
+      let #(to_run, elsewhere) =
+        list.partition(planned, fn(p) { set.contains(mine, p.0) })
+      #(to_run, list.map(elsewhere, fn(p) { p.0 }))
     }
-    RunSome(run:, skipped:) -> {
+  }
+  let share = case shard {
+    None -> ""
+    Some(Shard(index:, count:)) ->
+      " (shard "
+      <> int.to_string(index)
+      <> "/"
+      <> int.to_string(count)
+      <> ": "
+      <> int.to_string(list.length(to_run))
+      <> " here, "
+      <> int.to_string(list.length(elsewhere))
+      <> " in the other shards)"
+  }
+  case plan {
+    RunAll(because) ->
+      io.println(
+        "test_impact: running every test: " <> full_reason(because) <> share,
+      )
+    RunSome(run:, ..) ->
       io.println(
         "test_impact: running "
         <> int.to_string(list.length(run))
         <> " of "
         <> int.to_string(list.length(discovered))
-        <> " tests",
+        <> " tests"
+        <> share,
       )
-      #(list.map(run, fn(pair) { #(pair.0, Some(pair.1)) }), skipped)
-    }
   }
   let retry = case plan {
     RunAll(..) -> False
@@ -143,7 +197,9 @@ fn run(
   {
     Error(message) -> fail(message)
     Ok(results) -> {
-      case counters {
+      // A shard's map would take the build's fingerprints for tests that
+      // only the other shards ran.
+      case counters && option.is_none(shard) {
         True ->
           case
             store.write(
@@ -163,7 +219,7 @@ fn run(
           }
         False -> Nil
       }
-      report(plan, to_run, skipped, results)
+      report(plan, to_run, skipped, elsewhere, results)
     }
   }
 }
@@ -172,6 +228,7 @@ fn report(
   plan: Plan,
   to_run: List(#(TestId, Option(Reason))),
   skipped: List(TestId),
+  elsewhere: List(TestId),
   results: List(RunResult),
 ) -> Nil {
   let outcomes =
@@ -202,7 +259,9 @@ fn report(
   list.each(listed, fn(r) {
     io.println("  " <> r.2 <> "  " <> r.0 <> "  (" <> r.1 <> ")")
   })
-  let saved = case write_report(report_path, #(full.0, full.1, ran, skipped)) {
+  let saved = case
+    write_report(report_path, #(full.0, full.1, ran, skipped, elsewhere))
+  {
     Ok(Nil) -> "report in " <> report_path
     Error(why) -> "report not saved: " <> why
   }
@@ -216,6 +275,10 @@ fn report(
     <> case skipped {
       [] -> " skipped"
       _ -> " skipped (they entered no changed function)"
+    }
+    <> case elsewhere {
+      [] -> ""
+      _ -> ", " <> int.to_string(list.length(elsewhere)) <> " in other shards"
     }
     <> "; "
     <> saved,
@@ -287,7 +350,13 @@ fn stop_application(project: String) -> Nil
 @external(erlang, "test_impact_ffi", "write_report")
 fn write_report(
   path: String,
-  report: #(Bool, String, List(#(String, String, String)), List(String)),
+  report: #(
+    Bool,
+    String,
+    List(#(String, String, String)),
+    List(String),
+    List(String),
+  ),
 ) -> Result(Nil, String)
 
 @external(erlang, "test_impact_ffi", "halt")

@@ -9,11 +9,13 @@ Overview: Decides which tests run, from the map and the current fingerprints, an
 Interface:
 
 - Answer the tests to run, each with its reason, and the tests skipped.
+- Split the tests to run into N shards.
 
 Invariants:
 
 - A test runs when it is new, was not passing, or entered a function whose fingerprint changed or that no longer exists.
 - Every test runs when the map is absent or the environment changed.
+- The N shards of one list of tests together hold each test exactly once. A test module's tests stay together in one shard, in their order, because a test can rely on what an earlier one in its module left. The split depends only on the list, so every runner given the same map and build computes the same shards.
 
 Side effects: None
 

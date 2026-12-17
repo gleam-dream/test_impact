@@ -103,7 +103,8 @@ If the map ever seems wrong, delete `.test_impact/` and the next run starts
 from scratch.
 
 Every run also writes `.test_impact/report.json`: each test that ran with its
-reason and outcome, and every test it skipped. A coding agent can read it and
+reason and outcome, every test it skipped, and, in a shard, the tests left to
+the other shards. A coding agent can read it and
 add with `--include` any test it suspects selection can't see.
 
 Exit codes: `0` when every test that ran passed, `1` when one failed, `2` when
@@ -150,6 +151,55 @@ Notes:
   test runs. That's slower, but still correct.
 - The `--full` job on `main` doesn't gate anything, so it can run alongside
   your other jobs.
+
+### Splitting a selection across runners
+
+When the selection is too slow for one runner, run it as a matrix with
+`--shard K/N`. Every runner must restore the same map: then each computes the
+same selection and runs only its share, so together they run each selected
+test once. A prefix restore takes the newest map, which can change between
+runners if `main` saves one meanwhile, so pick the key once and restore that
+exact key on every runner:
+
+```yaml
+jobs:
+  map-key:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      key: ${{ steps.newest.outputs.key }}
+    steps:
+      - id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          key=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=test-impact-&ref=refs/heads/$DEFAULT_BRANCH&sort=created_at&direction=desc" \
+            --jq '.actions_caches[0].key // "none"')
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+  impact:
+    needs: map-key
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      # ... your usual checkout and Gleam setup steps, then:
+      - uses: actions/cache/restore@v4
+        with:
+          path: .test_impact/map
+          key: ${{ needs.map-key.outputs.key }}
+      - run: gleam run -m test_impact -- --shard ${{ matrix.shard }}/4
+```
+
+With no map saved, the key is `none`, nothing is restored, and every shard
+splits the whole suite the same way.
+
+A test module's tests stay together on one runner, in their order. The split
+balances the number of tests, not their run time. A shard writes no map,
+because the other shards ran part of the selection, so record the map with an
+unsharded `--full` run.
 
 ### Why `gleam test` stays the gate
 
