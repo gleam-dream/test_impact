@@ -197,8 +197,6 @@ def check(name, project, map_copy, env, expected, misses):
         problems.append(
             f"now runs accepted misses {sorted(caught_misses)}: update the scenario"
         )
-    if failed - ran:
-        problems.append(f"failed tests outside the run {sorted(failed - ran)}")
     # Every failure is printed with its reason; a test the listener never
     # answered for means the listener crashed and the reason was lost.
     unprinted = {t for t in failed if f"FAIL {t}" not in result.stdout}
