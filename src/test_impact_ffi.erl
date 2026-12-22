@@ -1,5 +1,5 @@
 -module(test_impact_ffi).
--export([arguments/0, project_name/0, build/0, stop_application/1, write_report/2, halt/1]).
+-export([arguments/0, project_name/0, build/0, stop_application/1, write_report/2]).
 
 %% `gleam run` starts the project's application before `main`; the test VM
 %% starts its own, so the parent's must not hold ports or locks meanwhile.
@@ -39,7 +39,6 @@ project_name() ->
         nomatch -> {error, nil}
     end.
 
-%% Report: {Full :: bool, Reason :: binary, Ran :: [{Id, Reason, Outcome}], Skipped :: [Id]}
 write_report(Path, {Full, Reason, Ran, Skipped, Elsewhere}) ->
     Doc = #{<<"full_run">> => Full,
             <<"full_run_reason">> => Reason,
@@ -64,5 +63,3 @@ write_report(Path, {Full, Reason, Ran, Skipped, Elsewhere}) ->
         {error, _} -> _ = file:delete(Path), ok
     end,
     Written.
-
-halt(Code) -> erlang:halt(Code).

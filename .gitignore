@@ -3,6 +3,5 @@ erl_crash.dump
 *.beam
 .direnv/
 .render/
-**/.render/
 .artifacts/
 .test_impact/

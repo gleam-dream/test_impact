@@ -15,7 +15,7 @@ Interface:
 Invariants:
 
 - An entry is replaced only by a newer run of the same test.
-- A map written by another OTP or ERTS release, or another format version, is treated as absent.
+- A map written by another format version is treated as absent.
 - Maps merge only when they share the environment and every fingerprint, and no test is in two of them; otherwise the merge is refused.
 
 Side effects:

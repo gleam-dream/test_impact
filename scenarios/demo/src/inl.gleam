@@ -5,8 +5,3 @@ pub fn f(x: Int) -> Int {
 fn g(x: Int) -> Int {
   x * 3
 }
-
-pub fn h(x: Int) -> Int {
-  let add = fn(y) { y + x }
-  add(1)
-}
