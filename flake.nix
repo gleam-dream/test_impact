@@ -24,13 +24,6 @@
 
         treefmtEval = treefmt-nix.lib.evalModule pkgs {
           projectRootFile = "flake.nix";
-          settings.global.excludes = [
-            "**/*.pdf"
-            ".render/**"
-            "**/.render/**"
-            ".artifacts/**"
-            "build/**"
-          ];
           programs.gleam.enable = true;
           programs.nixfmt.enable = true;
           programs.prettier.enable = true;

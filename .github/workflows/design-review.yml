@@ -33,8 +33,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-        with:
-          extra_nix_config: experimental-features = nix-command flakes
       - name: Compare the PR head with its merge base
         id: review
         env:

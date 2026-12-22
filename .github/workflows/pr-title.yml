@@ -28,7 +28,6 @@ jobs:
             build
             ci
             revert
-          requireScope: false
           # The action's own pattern accepts a breaking `!` before the colon.
           headerPattern: '^(\w*)(?:\(([^()]*)\))?: (.*)$'
           headerPatternCorrespondence: type, scope, subject
