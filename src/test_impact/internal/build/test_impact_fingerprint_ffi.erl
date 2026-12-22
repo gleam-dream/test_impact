@@ -37,7 +37,6 @@ position(_) -> false.
 %% A fun's index and checksum count the module's lambdas, so a lambda added
 %% elsewhere changes them without changing what this function does.
 relabel({make_fun3, F, _Index, _Uniq, Dst, Env}, L) -> relabel({make_fun3, F, Dst, Env}, L);
-relabel({make_fun2, F, _Index, _Uniq, Free}, L) -> relabel({make_fun2, F, Free}, L);
 %% Gleam's assert and panic errors carry their source position.
 relabel({literal, Lit}, _) -> {literal, unplace(Lit)};
 relabel({label, N}, L) -> {label, maps:get(N, L, {ext, N})};

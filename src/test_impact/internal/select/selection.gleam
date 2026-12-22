@@ -75,7 +75,7 @@ pub fn plan(
 
 /// Why one test would run against this map, or `Error(Nil)` when it would be
 /// skipped because it entered no changed function.
-pub fn reason(
+fn reason(
   map: TestMap,
   build: Build,
   id: TestId,

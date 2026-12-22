@@ -136,7 +136,7 @@ handle_end(test, Data, St0) ->
     St = release(St0),
     case proplists:get_value(status, Data) of
         ok -> St;
-        Status -> fail(top(Data), failure(Data, Status), St)
+        Status -> fail(hd(proplists:get_value(id, Data)), failure(Data, Status), St)
     end;
 handle_end(group, Data, St0) ->
     St = release(St0),
@@ -177,12 +177,6 @@ release(St = #st{held = K, failures = Fs}) ->
         false -> fail(K, "  cancelled\n", St)
     end,
     finish(K, St1#st{held = none}).
-
-top(Data) ->
-    case proplists:get_value(id, Data) of
-        [K | _] -> K;
-        _ -> 0
-    end.
 
 fail(K, Text, St = #st{failures = Fs}) ->
     St#st{failures = Fs#{K => [Text | maps:get(K, Fs, [])]}}.

@@ -27,7 +27,7 @@ pub fn read(path: String) -> Option(TestMap) {
 }
 
 pub fn write(path: String, map: TestMap) -> Result(Nil, String) {
-  let functions = dict.keys(map.fingerprints)
+  let #(functions, fingerprints) = dict.to_list(map.fingerprints) |> list.unzip
   let index =
     list.index_map(functions, fn(function, i) { #(function, i) })
     |> dict.from_list
@@ -40,11 +40,6 @@ pub fn write(path: String, map: TestMap) -> Result(Nil, String) {
         outcome_code(entry.outcome),
         list.filter_map(entry.entered, dict.get(index, _)),
       )
-    })
-  let fingerprints =
-    list.map(functions, fn(f) {
-      let assert Ok(fp) = dict.get(map.fingerprints, f)
-      fp
     })
   write_term(path, #(
     "test_impact_map",

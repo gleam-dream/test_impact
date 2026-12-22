@@ -268,7 +268,6 @@ fn report(
     RunAll(because) -> #(True, full_reason(because))
     RunSome(..) -> #(False, "")
   }
-  // A full run lists only what failed; a selection lists each test and why.
   let listed = case full.0 {
     True -> failed
     False -> ran
@@ -306,7 +305,6 @@ fn report(
   }
 }
 
-/// Combines the maps the shards of one run of every test wrote into the map.
 fn merge(paths: List(String)) -> Nil {
   let parts =
     list.try_map(paths, fn(path) {
@@ -414,5 +412,5 @@ fn write_report(
   ),
 ) -> Result(Nil, String)
 
-@external(erlang, "test_impact_ffi", "halt")
+@external(erlang, "erlang", "halt")
 fn halt(code: Int) -> Nil
