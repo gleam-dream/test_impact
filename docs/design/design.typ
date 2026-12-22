@@ -28,14 +28,12 @@
       why the tool accepts these misses instead of tracking state.
     ]
     #no-goal(title: "Support the JavaScript target")[
-      The selection needs the BEAM's JIT function counters. On the JavaScript
-      target the tool runs every test.
+      The selection needs the BEAM's JIT function counters.
     ]
     #invariant(title: "When the tool cannot select, it runs every test", enforcement: "mechanism")[
       A missing or unreadable map, a different OTP or ERTS release, changed
-      application configuration, a VM without the JIT, and an unsupported test
-      runner each lead to a full run. The tool never falls back to a weaker
-      selection.
+      application configuration, and a VM without the JIT each lead to a full
+      run. The tool never falls back to a weaker selection.
     ]
     #invariant(title: "Every selection explains itself", enforcement: "mechanism")[
       For each test that runs, the tool can name why: a changed function it
@@ -99,8 +97,8 @@
     `gleam run -m test_impact`. The command fingerprints the build,
     selects the tests that entered a changed function, adds new tests and tests
     that were failing, and runs them in one EUnit run in a child VM. It prints what
-    it ran and why, and what it skipped. A test that fails is run once more on
-    its own before it is reported.
+    it ran and why, and what it skipped. A test that fails is run once more
+    before it is reported.
 
     A project whose selection is too slow for one runner splits it across
     several: each runner computes the same selection and runs only its
@@ -136,7 +134,7 @@
         [Merge the maps that the shards of one run of every test wrote.],
       ),
       invariants: (
-        [Exits with failure when any test that ran failed, and only then.],
+        [Exits with failure when any test that ran failed.],
         [Ends every run with what it ran and why, and how many it skipped. The
           machine-readable report names every test that ran, with its reason
           and outcome, and every test it skipped. A full run lists only its
@@ -150,7 +148,7 @@
       ),
       side-effects: (
         [Writes the map through the map unit, except in a shard of a
-          selection. Nothing else outside the build directory.],
+          selection.],
       ),
       verification: [`sh dev/test` runs the scenario suite against the
         command.],
@@ -187,8 +185,7 @@
         [Whatever the tests themselves do. The runner adds no state of its
           own.],
       ),
-      verification: [Scenario tests that compare its outcomes with gleeunit's
-        on the same project.],
+      verification: [Scenario tests.],
       paths: ("src/test_impact/internal/run",),
     )
 
@@ -230,8 +227,7 @@
       ),
       invariants: (
         [An entry is replaced only by a newer run of the same test.],
-        [A map written by another OTP or ERTS release, or another format
-          version, is treated as absent.],
+        [A map written by another format version is treated as absent.],
         [Maps merge only when they share the environment and every
           fingerprint, and no test is in two of them; otherwise the merge is
           refused.],

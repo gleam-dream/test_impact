@@ -22,7 +22,7 @@ Side effects:
 
 - Whatever the tests themselves do. The runner adds no state of its own.
 
-Verification: Scenario tests that compare its outcomes with gleeunit's on the same project.
+Verification: Scenario tests.
 
 Source: [docs/design/design.typ#unit-runner](../../../../docs/design/design.typ#unit-runner)
 
