@@ -4,7 +4,7 @@
 
 ## Tooling
 
-- `nix develop` (or direnv): dev shell with `gleam`, Erlang/OTP 29, `rebar3` and `lefthook`. Run every command from the package root, or prefix it with `nix develop --command`.
+- `nix develop` (or direnv): dev shell with `gleam`, Erlang/OTP 29 and `lefthook`. Run every command from the package root, or prefix it with `nix develop --command`.
 - `nix fmt`: formats the whole repository through treefmt.
 - `lefthook install`: the pre-commit hook formats staged files, re-stages them and runs the design gate.
 
