@@ -1,7 +1,7 @@
 %% Discovers tests in the running VM and runs them in a child VM started with
 %% the JIT function counters.
 -module(test_impact_runner_ffi).
--export([ebins/0, discover/0, counters_supported/0, run_child/4]).
+-export([ebins/0, discover/0, counters_supported/0, run_child/2]).
 
 ebins() -> [list_to_binary(E) || E <- filelib:wildcard("build/dev/erlang/*/ebin")].
 
@@ -28,9 +28,10 @@ counters_supported() ->
         andalso erlang:function_exported(code, coverage_support, 0)
         andalso code:coverage_support().
 
-%% Starts the child, relays its output, and answers each test's result as a
-%% Gleam RunResult.
-run_child(Project, Ebins, Ids, Counters) ->
+%% Starts the child, relays its output, and answers each test's map entry.
+run_child(Project, Ids) ->
+    Ebins = ebins(),
+    Counters = counters_supported(),
     Dir = ".test_impact",
     ok = filelib:ensure_path(Dir),
     %% Names of this run alone, so two runs in one project never swap files.
@@ -47,7 +48,7 @@ run_child(Project, Ebins, Ids, Counters) ->
     Result = case relay(Port) of
         0 ->
             {ok, Bin} = file:read_file(Response),
-            {ok, [{run_result, Id, Outcome, Entered} || {Id, Outcome, Entered} <- binary_to_term(Bin)]};
+            {ok, #{Id => {entry, Outcome, Entered} || {Id, Outcome, Entered} <- binary_to_term(Bin)}};
         Status ->
             {error, iolist_to_binary(io_lib:format("the test VM exited with status ~b", [Status]))}
     end,

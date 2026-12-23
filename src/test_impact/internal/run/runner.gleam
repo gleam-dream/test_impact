@@ -2,13 +2,12 @@
 //// in a VM that counts which functions each one entered.
 
 import gleam/bool
+import gleam/dict.{type Dict}
 import gleam/int
 import gleam/io
 import gleam/list
 import gleam/result
-import test_impact/internal/map/test_map.{
-  type RunResult, type TestId, Failed, Passed,
-}
+import test_impact/internal/map/test_map.{type Entry, type TestId, Entry, Passed}
 
 /// The ebin directories of the build: the project, its tests and every
 /// dependency.
@@ -28,38 +27,30 @@ pub fn counters_supported() -> Bool
 pub fn run(
   project project: String,
   tests tests: List(TestId),
-  counters counters: Bool,
   retry retry: Bool,
-) -> Result(List(RunResult), String) {
-  use <- bool.guard(tests == [], Ok([]))
-  use first <- result.try(run_child(project, ebins(), tests, counters))
+) -> Result(Dict(TestId, Entry), String) {
+  use <- bool.guard(tests == [], Ok(dict.new()))
+  use first <- result.try(run_child(project, tests))
   use <- bool.guard(!retry, Ok(first))
   let failed =
-    list.filter_map(first, fn(r) {
-      case r.outcome {
-        Failed -> Ok(r.test_id)
-        Passed -> Error(Nil)
+    list.filter(tests, fn(id) {
+      case dict.get(first, id) {
+        Ok(Entry(outcome: Passed, ..)) -> False
+        _ -> True
       }
     })
-  case failed {
-    [] -> Ok(first)
-    _ -> {
-      io.println(
-        "test_impact: running "
-        <> int.to_string(list.length(failed))
-        <> " failed test(s) again, alone in a fresh VM",
-      )
-      use second <- result.map(run_child(project, ebins(), failed, counters))
-      let passed = list.filter(first, fn(r) { r.outcome == Passed })
-      list.append(passed, second)
-    }
-  }
+  use <- bool.guard(failed == [], Ok(first))
+  io.println(
+    "test_impact: running "
+    <> int.to_string(list.length(failed))
+    <> " failed test(s) again, alone in a fresh VM",
+  )
+  use second <- result.map(run_child(project, failed))
+  dict.merge(first, second)
 }
 
 @external(erlang, "test_impact_runner_ffi", "run_child")
 fn run_child(
   project: String,
-  ebins: List(String),
   tests: List(TestId),
-  counters: Bool,
-) -> Result(List(RunResult), String)
+) -> Result(Dict(TestId, Entry), String)

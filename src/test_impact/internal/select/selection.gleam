@@ -7,11 +7,10 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/order
 import gleam/result
-import gleam/set
 import gleam/string
 import test_impact/internal/map/test_map.{
-  type Entry, type Environment, type FunctionKey, type TestId, type TestMap,
-  Failed, Passed,
+  type Build, type Entry, type Environment, type FunctionKey, type TestId,
+  type TestMap, Failed, Passed,
 }
 
 /// Why a selected test runs.
@@ -40,9 +39,9 @@ pub type Plan {
   RunSome(run: List(#(TestId, Reason)), skipped: List(TestId))
 }
 
-/// What the current build looks like.
-pub type Build {
-  Build(environment: Environment, fingerprints: Dict(FunctionKey, String))
+/// Shard `index`, from 1, of `count`.
+pub type Shard {
+  Shard(index: Int, count: Int)
 }
 
 /// Plans a run. `named` holds tests the caller wants run whatever the map
@@ -56,7 +55,7 @@ pub fn plan(
   case map {
     None -> RunAll(NoMap)
     Some(map) ->
-      case environment_change(map.environment, build.environment) {
+      case environment_change(map.build.environment, build.environment) {
         Some(what) -> RunAll(EnvironmentChanged(what))
         None -> {
           let #(run, skipped) =
@@ -87,7 +86,7 @@ fn reason(
       case entry.outcome {
         Failed -> Ok(NotPassing)
         Passed ->
-          first_changed(entry, map.fingerprints, build.fingerprints)
+          first_changed(entry, map.build.fingerprints, build.fingerprints)
           |> result.map(EnteredChanged)
           |> result.lazy_or(fn() {
             case list.contains(named, id) {
@@ -99,59 +98,47 @@ fn reason(
   }
 }
 
-/// The tests of shard `index` (from 1) of `count`, in their order in `tests`.
+/// Splits `tests` into this shard's and the other shards', each in their order
+/// in `tests`.
 ///
 /// A test module's tests stay together in one shard, since a test can rely on
 /// what an earlier one in its module left. The largest modules are placed
 /// first, each on the shard holding the fewest tests so far, the lowest
 /// numbered on a tie. The split depends only on `tests`, so every runner with
 /// the same map and build computes the same shards.
-pub fn shard(tests: List(TestId), index: Int, count: Int) -> List(TestId) {
-  let sizes =
-    list.fold(tests, dict.new(), fn(sizes, id) {
-      dict.upsert(sizes, module(id), fn(n) { option.unwrap(n, 0) + 1 })
+pub fn shard(
+  tests: List(#(TestId, a)),
+  shard: Shard,
+) -> #(List(#(TestId, a)), List(#(TestId, a))) {
+  let #(owners, _) =
+    list.fold(tests, dict.new(), fn(sizes, item) {
+      add(sizes, module(item.0), 1)
     })
-  let loads = dict.from_list(list.map(numbers(1, count), fn(k) { #(k, 0) }))
-  let #(mine, _) =
-    dict.to_list(sizes)
+    |> dict.to_list
     |> list.sort(fn(a, b) {
-      case int.compare(b.1, a.1) {
-        order.Eq -> string.compare(a.0, b.0)
-        other -> other
-      }
+      int.compare(b.1, a.1)
+      |> order.break_tie(string.compare(a.0, b.0))
     })
-    |> list.fold(#(set.new(), loads), fn(acc, group) {
-      let #(mine, loads) = acc
+    |> list.fold(#(dict.new(), dict.new()), fn(acc, group) {
+      let #(owners, loads) = acc
       let #(module, size) = group
-      let target = lightest(loads)
-      let mine = case target == index {
-        True -> set.insert(mine, module)
-        False -> mine
-      }
-      #(mine, dict.upsert(loads, target, fn(n) { option.unwrap(n, 0) + size }))
+      let load = fn(k) { dict.get(loads, k) |> result.unwrap(0) }
+      let lightest =
+        int.range(from: 2, to: shard.count + 1, with: 1, run: fn(best, k) {
+          case load(k) < load(best) {
+            True -> k
+            False -> best
+          }
+        })
+      #(dict.insert(owners, module, lightest), add(loads, lightest, size))
     })
-  list.filter(tests, fn(id) { set.contains(mine, module(id)) })
-}
-
-/// The numbers from `from` to `to`, both included.
-fn numbers(from: Int, to: Int) -> List(Int) {
-  case from > to {
-    True -> []
-    False -> [from, ..numbers(from + 1, to)]
-  }
-}
-
-fn lightest(loads: Dict(Int, Int)) -> Int {
-  dict.to_list(loads)
-  |> list.sort(fn(a, b) {
-    case int.compare(a.1, b.1) {
-      order.Eq -> int.compare(a.0, b.0)
-      other -> other
-    }
+  list.partition(tests, fn(item) {
+    dict.get(owners, module(item.0)) == Ok(shard.index)
   })
-  |> list.first
-  |> result.map(fn(pair) { pair.0 })
-  |> result.unwrap(1)
+}
+
+fn add(counts: Dict(k, Int), key: k, n: Int) -> Dict(k, Int) {
+  dict.upsert(counts, key, fn(count) { option.unwrap(count, 0) + n })
 }
 
 fn module(id: TestId) -> String {

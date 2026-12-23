@@ -1,7 +1,7 @@
 // Splitting the tests to run across N runners.
 
 import gleam/list
-import test_impact/internal/select/selection
+import test_impact/internal/select/selection.{Shard}
 
 const a = ["a:one_test", "a:two_test", "a:three_test"]
 
@@ -12,8 +12,12 @@ const c = ["c:one_test", "c:two_test"]
 const d = ["d:one_test"]
 
 fn shards(count: Int, indexes: List(Int)) -> List(List(String)) {
-  let tests = list.flatten([a, b, c, d])
-  list.map(indexes, fn(index) { selection.shard(tests, index, count) })
+  let tests = list.map(list.flatten([a, b, c, d]), fn(id) { #(id, Nil) })
+  list.map(indexes, fn(index) {
+    let #(mine, others) = selection.shard(tests, Shard(index:, count:))
+    assert others == list.filter(tests, fn(t) { !list.contains(mine, t) })
+    list.map(mine, fn(pair) { pair.0 })
+  })
 }
 
 // Each test is in one shard, a module's tests stay together and in order, and
