@@ -1,11 +1,11 @@
 import gleam/dict
 import gleam/option.{None, Some}
 import test_impact/internal/map/test_map.{
-  Entry, Environment, Failed, Passed, TestMap,
+  Build, Entry, Environment, Failed, Passed, TestMap,
 }
 import test_impact/internal/select/selection.{
-  Build, EnteredChanged, EnvironmentChanged, Named, NewTest, NoMap, NotPassing,
-  RunAll, RunSome,
+  EnteredChanged, EnvironmentChanged, Named, NewTest, NoMap, NotPassing, RunAll,
+  RunSome,
 }
 
 fn environment() {
@@ -20,8 +20,7 @@ fn environment() {
 
 fn map() {
   TestMap(
-    environment: environment(),
-    fingerprints: dict.from_list([#("m:f/0", "f1"), #("m:g/0", "g1")]),
+    build: build([#("m:f/0", "f1"), #("m:g/0", "g1")]),
     tests: dict.from_list([
       #("t:uses_f_test", Entry(Passed, ["m:f/0"])),
       #("t:uses_g_test", Entry(Passed, ["m:g/0"])),
@@ -100,15 +99,14 @@ pub fn refresh_replaces_what_ran_and_drops_what_left_test() {
   let refreshed =
     test_map.refresh(
       Some(map()),
-      environment(),
-      dict.from_list([#("m:f/0", "f2")]),
+      build([#("m:f/0", "f2")]),
       ["t:uses_f_test", "t:uses_g_test"],
-      [test_map.RunResult("t:uses_f_test", Failed, ["m:f/0", "m:g/0"])],
+      dict.from_list([#("t:uses_f_test", Entry(Failed, ["m:f/0", "m:g/0"]))]),
     )
   assert refreshed.tests
     == dict.from_list([
       #("t:uses_f_test", Entry(Failed, ["m:f/0", "m:g/0"])),
       #("t:uses_g_test", Entry(Passed, ["m:g/0"])),
     ])
-  assert refreshed.fingerprints == dict.from_list([#("m:f/0", "f2")])
+  assert refreshed.build == build([#("m:f/0", "f2")])
 }

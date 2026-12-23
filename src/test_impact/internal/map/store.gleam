@@ -8,8 +8,8 @@ import gleam/list
 import gleam/option.{type Option}
 import gleam/result
 import test_impact/internal/map/test_map.{
-  type Entry, type Environment, type Outcome, type TestMap, Entry, Environment,
-  Failed, Passed, TestMap,
+  type Entry, type Environment, type Outcome, type TestMap, Build, Entry,
+  Environment, Failed, Passed, TestMap,
 }
 
 /// Bumped whenever the stored shape or the meaning of a fingerprint changes.
@@ -27,7 +27,8 @@ pub fn read(path: String) -> Option(TestMap) {
 }
 
 pub fn write(path: String, map: TestMap) -> Result(Nil, String) {
-  let #(functions, fingerprints) = dict.to_list(map.fingerprints) |> list.unzip
+  let #(functions, fingerprints) =
+    dict.to_list(map.build.fingerprints) |> list.unzip
   let index =
     list.index_map(functions, fn(function, i) { #(function, i) })
     |> dict.from_list
@@ -44,7 +45,7 @@ pub fn write(path: String, map: TestMap) -> Result(Nil, String) {
   write_term(path, #(
     "test_impact_map",
     format_version,
-    environment_term(map.environment),
+    environment_term(map.build.environment),
     functions,
     fingerprints,
     tests,
@@ -75,8 +76,10 @@ fn stored_decoder() -> Decoder(TestMap) {
         list.index_map(functions, fn(f, i) { #(i, f) }) |> dict.from_list
       use tests <- decode.field(5, decode.list(entry_decoder(by_position)))
       decode.success(TestMap(
-        environment:,
-        fingerprints: dict.from_list(list.zip(functions, fingerprints)),
+        build: Build(
+          environment:,
+          fingerprints: dict.from_list(list.zip(functions, fingerprints)),
+        ),
         tests: dict.from_list(tests),
       ))
     }
@@ -119,8 +122,7 @@ fn environment_decoder() -> Decoder(Environment) {
 
 fn empty() -> TestMap {
   TestMap(
-    environment: Environment("", "", dict.new()),
-    fingerprints: dict.new(),
+    build: Build(Environment("", "", dict.new()), dict.new()),
     tests: dict.new(),
   )
 }

@@ -1,6 +1,7 @@
 //// The test map: what each test entered the last time it ran, and the
 //// fingerprints and runtime environment of that build.
 
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -31,17 +32,13 @@ pub type Environment {
   Environment(otp: String, erts: String, applications: Dict(String, String))
 }
 
-pub type TestMap {
-  TestMap(
-    environment: Environment,
-    fingerprints: Dict(FunctionKey, String),
-    tests: Dict(TestId, Entry),
-  )
+/// What one build looks like.
+pub type Build {
+  Build(environment: Environment, fingerprints: Dict(FunctionKey, String))
 }
 
-/// One test that just ran.
-pub type RunResult {
-  RunResult(test_id: TestId, outcome: Outcome, entered: List(FunctionKey))
+pub type TestMap {
+  TestMap(build: Build, tests: Dict(TestId, Entry))
 }
 
 /// The map after a run: the tests that ran take their new entries, tests that
@@ -52,24 +49,15 @@ pub type RunResult {
 /// remaining entry refers to a function whose code moved under it.
 pub fn refresh(
   previous: Option(TestMap),
-  environment: Environment,
-  fingerprints: Dict(FunctionKey, String),
+  build: Build,
   discovered: List(TestId),
-  results: List(RunResult),
+  results: Dict(TestId, Entry),
 ) -> TestMap {
   let kept = case previous {
     None -> dict.new()
     Some(map) -> dict.take(map.tests, discovered)
   }
-  let tests =
-    list.fold(results, kept, fn(tests, result) {
-      dict.insert(
-        tests,
-        result.test_id,
-        Entry(outcome: result.outcome, entered: result.entered),
-      )
-    })
-  TestMap(environment:, fingerprints:, tests:)
+  TestMap(build:, tests: dict.merge(kept, results))
 }
 
 /// Why maps cannot be merged.
@@ -89,7 +77,7 @@ pub fn merge(parts: List(TestMap)) -> Result(TestMap, MergeError) {
     [] -> Error(NothingToMerge)
     [first, ..rest] ->
       list.try_fold(rest, first, fn(merged, part) {
-        use <- guard_same_build(merged, part)
+        use <- bool.guard(merged.build != part.build, Error(OtherBuild))
         use tests <- result.map(
           dict.to_list(part.tests)
           |> list.try_fold(merged.tests, fn(tests, pair) {
@@ -101,16 +89,5 @@ pub fn merge(parts: List(TestMap)) -> Result(TestMap, MergeError) {
         )
         TestMap(..merged, tests:)
       })
-  }
-}
-
-fn guard_same_build(
-  a: TestMap,
-  b: TestMap,
-  next: fn() -> Result(TestMap, MergeError),
-) -> Result(TestMap, MergeError) {
-  case a.environment == b.environment && a.fingerprints == b.fingerprints {
-    True -> next()
-    False -> Error(OtherBuild)
   }
 }

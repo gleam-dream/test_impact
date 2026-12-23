@@ -13,15 +13,16 @@ main() ->
     {ok, Bin} = file:read_file(Request),
     {Project, Ebins, Ids, Counters} = binary_to_term(Bin),
     %% The worker's own code runs around each test; it is not what the test
-    %% reached.
-    Modules = load(Ebins) -- [?MODULE],
+    %% reached. Without counters there is no module to read.
+    Loaded = load(Ebins),
+    Modules = case Counters of true -> Loaded -- [?MODULE]; false -> [] end,
     case application:ensure_all_started(binary_to_atom(Project)) of
         {ok, _} -> ok;
         {error, Why} ->
             io:format("test_impact: could not start the ~s application: ~0p~n", [Project, Why]),
             halt(2)
     end,
-    Results = run(Ids, Modules, Counters, []),
+    Results = run(Ids, Modules, []),
     io:nl(),
     ok = file:write_file(Response, term_to_binary(Results, [{compressed, 1}])),
     halt(0).
@@ -36,12 +37,12 @@ load(Ebins) ->
 %% Runs the tests in one EUnit run. A timeout kills the test process, as it
 %% does under gleeunit, and EUnit then cancels the tests after it; those run
 %% on in a new EUnit run.
-run([], _Modules, _Counters, Acc) -> lists:reverse(Acc);
-run(Ids, Modules, Counters, Acc) ->
+run([], _Modules, Acc) -> lists:reverse(Acc);
+run(Ids, Modules, Acc) ->
     Indexed = lists:zip(lists:seq(1, length(Ids)), Ids),
     %% Test numbers restart in each EUnit run; Ref tells the runs apart.
     To = {self(), make_ref()},
-    Spec = [wrap(K, Id, To, Modules, Counters) || {K, Id} <- Indexed],
+    Spec = [wrap(K, Id, To, Modules) || {K, Id} <- Indexed],
     Options = [no_tty, {scale_timeouts, 10}, {report, {?MODULE, [To, maps:from_list(Indexed)]}}],
     Crash = try eunit:test(Spec, Options) of
         _ -> []
@@ -49,22 +50,22 @@ run(Ids, Modules, Counters, Acc) ->
         [io_lib:format("  EUnit crashed: ~0tp:~0tP~n", [Class, Reason, 30])]
     end,
     Started = [{K, Id} || {K, Id} <- Indexed, started(To, K)],
-    Ran = [result(To, K, Id, Modules, Counters, Crash) || {K, Id} <- Started],
+    Ran = [result(To, K, Id, Modules, Crash) || {K, Id} <- Started],
     Rest = [Id || {K, Id} <- Indexed, not lists:keymember(K, 1, Started)],
     case {Ran, Rest} of
         %% Nothing ran: EUnit refused the whole run, so every test failed.
         {[], _} -> lists:reverse(Acc, [{Id, failed, []} || Id <- Rest]);
-        _ -> run(Rest, Modules, Counters, lists:reverse(Ran, Acc))
+        _ -> run(Rest, Modules, lists:reverse(Ran, Acc))
     end.
 
-wrap(K, Id, {Parent, Ref}, Modules, Counters) ->
+wrap(K, Id, {Parent, Ref}, Modules) ->
     [M, F] = binary:split(Id, <<":">>),
     Setup = fun() ->
-        Counters andalso lists:foreach(fun reset/1, Modules),
+        lists:foreach(fun reset/1, Modules),
         Parent ! {test_impact_started, Ref, K}
     end,
     Cleanup = fun(_) ->
-        Parent ! {test_impact_entered, Ref, K, entered(Modules, Counters)}
+        Parent ! {test_impact_entered, Ref, K, entered(Modules)}
     end,
     {setup, local, Setup, Cleanup, spec(binary_to_atom(M), binary_to_atom(F))}.
 
@@ -79,9 +80,9 @@ started({_, Ref}, K) ->
 
 %% A test the timeout killed never reached its cleanup; nothing ran after it,
 %% so the counters still hold what it entered.
-result({_, Ref}, K, Id, Modules, Counters, Crash) ->
+result({_, Ref}, K, Id, Modules, Crash) ->
     Entered = receive {test_impact_entered, Ref, K, E} -> E
-              after 0 -> entered(Modules, Counters)
+              after 0 -> entered(Modules)
               end,
     %% The listener printed every outcome it answered; a test it never
     %% answered for is failed here, with the crash that cut the run short.
@@ -97,16 +98,15 @@ no_outcome(Crash) -> Crash.
 
 reset(M) -> try code:reset_coverage(M) catch _:_ -> ok end.
 
-entered(_Modules, false) -> [];
-entered(Modules, true) ->
+entered(Modules) ->
     %% Every counter is read before the first key is made, so the key
     %% function's own calls are not counted as what the test entered.
-    Read = [{M, Fs} || M <- Modules, Fs <- [entered(M)], Fs =/= []],
+    Read = [{M, Fs} || M <- Modules, Fs <- [counted(M)], Fs =/= []],
     lists:append([[test_impact_fingerprint_ffi:key(M, '$module', 0)
                    | [test_impact_fingerprint_ffi:key(M, F, A) || {F, A} <- Fs]]
                   || {M, Fs} <- Read]).
 
-entered(M) ->
+counted(M) ->
     try code:get_coverage(function, M) of
         Counts -> [FA || {FA, N} <- Counts, N > 0]
     catch _:_ -> []
