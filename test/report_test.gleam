@@ -1,7 +1,5 @@
 // A failed write must not leave an earlier run's report to pass for this one.
 
-import gleeunit/should
-
 @external(erlang, "test_impact_ffi", "write_report")
 fn write_report(
   path: String,
@@ -22,7 +20,6 @@ fn exists(path: String) -> Bool
 
 pub fn failed_write_removes_the_earlier_report_test() {
   let path = unwritable_report("stale")
-  write_report(path, #(False, "", [], [], []))
-  |> should.be_error
-  exists(path) |> should.be_false
+  let assert Error(_) = write_report(path, #(False, "", [], [], []))
+  assert !exists(path)
 }

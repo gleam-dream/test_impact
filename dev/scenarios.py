@@ -179,16 +179,15 @@ def gleam_run(project, args, env_overrides):
 
 def report(project):
     with open(os.path.join(project, ".test_impact", "report.json")) as f:
-        doc = json.load(f)
-    ran = {r["test"] for r in doc["ran"]}
-    failed = {r["test"] for r in doc["ran"] if r["outcome"] == "failed"}
-    return ran, failed
+        return json.load(f)
 
 
 def check(name, project, map_copy, env, expected, misses):
     shutil.copy(map_copy, os.path.join(project, ".test_impact", "map"))
     result = gleam_run(project, [], env)
-    ran, failed = report(project)
+    doc = report(project)
+    ran = {r["test"] for r in doc["ran"]}
+    failed = {r["test"] for r in doc["ran"] if r["outcome"] == "failed"}
     problems = []
     if ran != expected:
         problems.append(f"ran {sorted(ran)}, expected {sorted(expected)}")
@@ -216,6 +215,102 @@ def check(name, project, map_copy, env, expected, misses):
     return not problems
 
 
+def check_all(project, map_copy, suffix=""):
+    ok = True
+    for name, path, old, new, expected, misses in SCENARIOS:
+        revert = edit(project, path, old, new)
+        try:
+            ok &= check(name + suffix, project, map_copy, {}, expected, misses)
+        finally:
+            revert()
+    return ok
+
+
+# Fails the first time it runs and passes in any later VM.
+RETRIED_TEST = """-module(retried_test).
+-export([second_time_test/0]).
+second_time_test() ->
+    Marker = "build/retried",
+    Seen = filelib:is_file(Marker),
+    ok = file:write_file(Marker, <<>>),
+    true = Seen.
+"""
+
+
+def check_commands(project, map_copy):
+    """What the command answers beyond which tests a change selects."""
+    problems = []
+
+    def expect(name, args, code, *texts):
+        result = gleam_run(project, args, {})
+        output = result.stdout + result.stderr
+        if result.returncode != code:
+            problems.append(f"{name}: exited {result.returncode}, expected {code}")
+        problems.extend(
+            f"{name}: did not print {text!r}" for text in texts if text not in output
+        )
+        return output
+
+    map_path = os.path.join(project, ".test_impact", "map")
+    shutil.copy(map_copy, map_path)
+    expect(
+        "why, unchanged",
+        ["why", "calc_test:bounded_test"],
+        0,
+        "calc_test:bounded_test is skipped: it entered no changed function",
+    )
+    expect("why, unknown", ["why", "no:such_test"], 2, "no test named no:such_test")
+    expect("merge, no parts", ["merge"], 2, "merge takes the maps to combine")
+
+    _, path, old, new, _, _ = SCENARIOS[0]
+    revert = edit(project, path, old, new)
+    try:
+        reason = "entered changed calc@util:clamp/3"
+        expect(
+            "why, changed",
+            ["why", "calc_test:bounded_test"],
+            0,
+            "calc_test:bounded_test runs: " + reason,
+        )
+        expect(
+            "reasons",
+            ["--include", "scenario_test:ffi_test"],
+            1,
+            f"failed  calc_test:bounded_test  ({reason})",
+            "passed  scenario_test:ffi_test  (included by name)",
+        )
+    finally:
+        revert()
+
+    # A selected test that fails runs again, and the second result stands, in
+    # the report and in the map.
+    shutil.copy(map_copy, map_path)
+    revert = edit(project, "test/retried_test.erl", None, RETRIED_TEST)
+    try:
+        expect(
+            "retry",
+            [],
+            0,
+            "running 1 failed test(s) again",
+            "passed  retried_test:second_time_test  (new test)",
+        )
+        expect("after the retry", [], 0, "running 0 of ")
+    finally:
+        revert()
+
+    os.remove(map_path)
+    expect(
+        "why, no map",
+        ["why", "calc_test:bounded_test"],
+        0,
+        "calc_test:bounded_test runs: no map yet",
+    )
+    print(f"{'ok  ' if not problems else 'FAIL'} commands and reasons")
+    for p in problems:
+        print(f"       {p}")
+    return not problems
+
+
 def check_shards(project, map_copy, merged):
     """Two shards of a full run and of a selection: together they run each
     test once, each module in one shard. A selection's shards write no map; a
@@ -233,8 +328,7 @@ def check_shards(project, map_copy, merged):
         runs = []
         for k in (1, 2):
             result = gleam_run(project, [*args, "--shard", f"{k}/2"], {})
-            with open(os.path.join(project, ".test_impact", "report.json")) as f:
-                doc = json.load(f)
+            doc = report(project)
             ran = [r["test"] for r in doc["ran"]]
             runs.append((set(ran), set(doc["other_shards"])))
             if result.returncode != 0:
@@ -330,26 +424,14 @@ def main():
         map_copy = os.path.join(scratch, "baseline-map")
         shutil.copy(os.path.join(project, ".test_impact", "map"), map_copy)
 
-        ok = True
-        for name, path, old, new, expected, misses in SCENARIOS:
-            revert = edit(project, path, old, new)
-            try:
-                ok &= check(name, project, map_copy, {}, expected, misses)
-            finally:
-                revert()
+        ok = check_all(project, map_copy)
         name, env, expected, misses = ENV_SCENARIO
         ok &= check(name, project, map_copy, env, expected, misses)
         merged = os.path.join(scratch, "merged-map")
         ok &= check_shards(project, map_copy, merged)
         # The merged map selects as the map of one unsharded full run does.
-        for name, path, old, new, expected, misses in SCENARIOS:
-            revert = edit(project, path, old, new)
-            try:
-                ok &= check(
-                    name + " (merged map)", project, merged, {}, expected, misses
-                )
-            finally:
-                revert()
+        ok &= check_all(project, merged, " (merged map)")
+        ok &= check_commands(project, map_copy)
         sys.exit(0 if ok else 1)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
